@@ -1,0 +1,8 @@
+{
+  "name": "Game.Simulation.Unity",
+  "references": [
+    "Game.Simulation.Core",
+    "UnityEngine.UI",
+    "Unity.TextMeshPro"
+  ]
+}
