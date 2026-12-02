@@ -26,6 +26,20 @@ namespace Game.Simulation.Core
 
         public WorldSnapshot GetSnapshot() => world.GetSnapshot();
 
+        public bool MoveFoodSource(int foodId, WorldPosition newPosition) => world.MoveFoodSource(foodId, newPosition);
+
+        public bool RemoveFoodSource(int foodId) => world.RemoveFoodSource(foodId);
+
+        public bool ReplenishFoodSource(int foodId, double amount) => world.ReplenishFoodSource(foodId, amount);
+
+        public void ReplenishAllFoodSources() => world.ReplenishAllFoodSources();
+
+        public void AddOrMoveDanger(int dangerId, WorldPosition position,
+            double radius = SimulationWorld.DefaultDangerRadius, double intensity = SimulationWorld.DefaultDangerIntensity) =>
+            world.AddOrMoveDanger(dangerId, position, radius, intensity);
+
+        public bool RemoveDanger(int dangerId) => world.RemoveDanger(dangerId);
+
         public void Run() => IsRunning = true;
 
         public void Pause() => IsRunning = false;

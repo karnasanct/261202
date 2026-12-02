@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using Game.Simulation.Core;
 using TMPro;
 using UnityEngine;
@@ -15,6 +16,7 @@ namespace Game.Simulation.Unity
     {
         public const int EventCapacity = 6;
         public const int MaxViewerPopulation = 10_000;
+        public const int PrimaryDangerId = 1;
         private const double MaxViewerDimension = 10_000;
         private static readonly CultureInfo DisplayCulture = CultureInfo.InvariantCulture;
         private static readonly Color ActiveColor = new Color32(102, 220, 198, 255);
@@ -33,12 +35,15 @@ namespace Game.Simulation.Unity
             public TMP_Text Backlog;
             public TMP_Text Dimensions;
             public TMP_Text Selection;
+            public TMP_Text CognitionDetails;
+            public TMP_Text WorldTruth;
             public TMP_Text Events;
             public TMP_Text Validation;
             public TMP_Text RunLabel;
             public TMP_Text Speed1Label;
             public TMP_Text Speed2Label;
             public TMP_Text Speed5Label;
+            public TMP_Text ToggleDangerLabel;
             public Button RunPause;
             public Button Step;
             public Button Reset;
@@ -47,6 +52,10 @@ namespace Game.Simulation.Unity
             public Button Speed5;
             public Button Previous;
             public Button Next;
+            public Button MoveFood;
+            public Button RemoveFood;
+            public Button ReplenishFood;
+            public Button ToggleDanger;
             public Button Apply;
             public TMP_InputField PopulationField;
             public TMP_InputField WidthField;
@@ -63,6 +72,7 @@ namespace Game.Simulation.Unity
         private readonly Stopwatch frameClock = new Stopwatch();
         private readonly Stopwatch processingClock = new Stopwatch();
         private readonly Queue<string> events = new Queue<string>();
+        private readonly StringBuilder inspectorBuilder = new StringBuilder(512);
         private SimulationRuntime runtime;
         private TimeSpan previousFrame;
         private double lastTickMilliseconds;
@@ -87,6 +97,10 @@ namespace Game.Simulation.Unity
             ui.Previous.onClick.AddListener(() => MoveSelection(-1));
             ui.Next.onClick.AddListener(() => MoveSelection(1));
             ui.Apply.onClick.AddListener(ApplyConfiguration);
+            if (ui.MoveFood != null) ui.MoveFood.onClick.AddListener(MovePrimaryFood);
+            if (ui.RemoveFood != null) ui.RemoveFood.onClick.AddListener(RemovePrimaryFood);
+            if (ui.ReplenishFood != null) ui.ReplenishFood.onClick.AddListener(ReplenishAllFood);
+            if (ui.ToggleDanger != null) ui.ToggleDanger.onClick.AddListener(TogglePrimaryDanger);
             ui.Plot.AgentClicked += SelectAgent;
 
             CreateWorld(initialPopulation, initialWidth, initialHeight, initialSeed);
@@ -176,9 +190,83 @@ namespace Game.Simulation.Unity
             ResetPresentation();
         }
 
+        private void MovePrimaryFood()
+        {
+            if (Snapshot.FoodSources.Count == 0)
+            {
+                AddEvent("No food source to move");
+                return;
+            }
+
+            var target = Snapshot.FoodSources[0];
+            double nextX = Math.Clamp(Snapshot.Width - target.Position.X, 8d, Math.Max(8d, Snapshot.Width - 8d));
+            double nextY = Math.Clamp(Snapshot.Height - target.Position.Y, 8d, Math.Max(8d, Snapshot.Height - 8d));
+            var dest = new WorldPosition(nextX, nextY);
+            if (runtime.MoveFoodSource(target.Id, dest))
+            {
+                PublishSnapshot();
+                AddEvent(FormattableString.Invariant($"Moved Food#{target.Id} to ({dest.X:F0},{dest.Y:F0})"));
+            }
+        }
+
+        private void RemovePrimaryFood()
+        {
+            if (Snapshot.FoodSources.Count == 0)
+            {
+                AddEvent("No food source to remove");
+                return;
+            }
+
+            int id = Snapshot.FoodSources[0].Id;
+            if (runtime.RemoveFoodSource(id))
+            {
+                PublishSnapshot();
+                AddEvent(FormattableString.Invariant($"Removed Food#{id}"));
+            }
+        }
+
+        private void ReplenishAllFood()
+        {
+            runtime.ReplenishAllFoodSources();
+            PublishSnapshot();
+            AddEvent("Replenished food sources");
+        }
+
+        private void TogglePrimaryDanger()
+        {
+            bool exists = Snapshot.DangerSources.Any(d => d.Id == PrimaryDangerId);
+            if (exists)
+            {
+                runtime.RemoveDanger(PrimaryDangerId);
+                PublishSnapshot();
+                RefreshControls();
+                AddEvent("Removed Danger#1");
+                return;
+            }
+
+            WorldPosition pos;
+            if (SelectedAgentId.HasValue)
+            {
+                var agent = Snapshot.Agents[SelectedAgentId.Value - 1];
+                double offsetX = agent.Position.X + 8d <= Snapshot.Width - 4d ? 8d : -8d;
+                pos = new WorldPosition(
+                    Math.Clamp(agent.Position.X + offsetX, 0d, Snapshot.Width),
+                    Math.Clamp(agent.Position.Y, 0d, Snapshot.Height));
+            }
+            else
+            {
+                pos = new WorldPosition(Snapshot.Width * 0.5d, Snapshot.Height * 0.5d);
+            }
+
+            runtime.AddOrMoveDanger(PrimaryDangerId, pos);
+            PublishSnapshot();
+            RefreshControls();
+            AddEvent(FormattableString.Invariant($"Placed Danger#1 at ({pos.X:F0},{pos.Y:F0})"));
+        }
+
         private void CreateWorld(int population, double width, double height, int seed)
         {
-            runtime = new SimulationRuntime(new SimulationWorld(
+            runtime = new SimulationRuntime(SimulationWorld.CreateAutonomous(
                 seed: seed, population: population, width: width, height: height));
             ResetPresentation();
         }
@@ -250,20 +338,121 @@ namespace Game.Simulation.Unity
         {
             Snapshot = runtime.GetSnapshot();
             RefreshSelection();
+            RefreshWorldTruth();
+        }
+
+        private void RefreshWorldTruth()
+        {
+            if (ui.WorldTruth == null)
+                return;
+
+            double totalFood = 0d;
+            double maxFood = 0d;
+            for (int i = 0; i < Snapshot.FoodSources.Count; i++)
+            {
+                totalFood += Snapshot.FoodSources[i].Quantity;
+                maxFood += Snapshot.FoodSources[i].MaxQuantity;
+            }
+
+            inspectorBuilder.Clear();
+            inspectorBuilder.Append("World Truth: Food ").Append(Snapshot.FoodSources.Count)
+                .Append(" (").Append(totalFood.ToString("F0", DisplayCulture)).Append('/')
+                .Append(maxFood.ToString("F0", DisplayCulture)).Append(") | Rest ")
+                .Append(Snapshot.RestLocations.Count).Append(" | Danger ")
+                .Append(Snapshot.DangerSources.Count);
+
+            if (Snapshot.FoodSources.Count > 0)
+            {
+                var f1 = Snapshot.FoodSources[0];
+                inspectorBuilder.Append("\nF").Append(f1.Id).Append(" @ (")
+                    .Append(f1.Position.X.ToString("F0", DisplayCulture)).Append(',')
+                    .Append(f1.Position.Y.ToString("F0", DisplayCulture)).Append(") q=")
+                    .Append(f1.Quantity.ToString("F0", DisplayCulture));
+            }
+            else
+            {
+                inspectorBuilder.Append("\nNo active food sources in world");
+            }
+
+            ui.WorldTruth.text = inspectorBuilder.ToString();
         }
 
         private void RefreshSelection()
         {
             ui.Plot.Present(Snapshot, SelectedAgentId);
-            ui.Selection.text = Snapshot.Agents.Count > 0 ? "No agent selected" : "No agents in this world";
-            if (SelectedAgentId.HasValue)
-            {
-                var agent = Snapshot.Agents[SelectedAgentId.Value - 1];
-                ui.Selection.text = FormattableString.Invariant(
-                    $"Agent {agent.Id:0000}    X {agent.Position.X:F2}   Y {agent.Position.Y:F2}");
-            }
             ui.Previous.interactable = Snapshot.Agents.Count > 0;
             ui.Next.interactable = Snapshot.Agents.Count > 0;
+
+            if (!SelectedAgentId.HasValue)
+            {
+                ui.Selection.text = Snapshot.Agents.Count > 0 ? "No agent selected" : "No agents in this world";
+                if (ui.CognitionDetails != null)
+                    ui.CognitionDetails.text = "Select an agent to inspect needs, values, memory, and scores.";
+                return;
+            }
+
+            var agent = Snapshot.Agents[SelectedAgentId.Value - 1];
+            ui.Selection.text = FormattableString.Invariant(
+                $"Agent {agent.Id:0000}    X {agent.Position.X:F1}   Y {agent.Position.Y:F1}   [{agent.CurrentAction}]");
+
+            if (ui.CognitionDetails == null)
+                return;
+
+            inspectorBuilder.Clear();
+            inspectorBuilder.Append("Reason: ").Append(agent.Decision.Reason)
+                .Append("  (range ").Append(agent.PerceptionRadius.ToString("F0", DisplayCulture)).Append(")\n");
+
+            inspectorBuilder.Append("Needs:  H ").Append(agent.Needs.Hunger.ToString("F2", DisplayCulture))
+                .Append(" | F ").Append(agent.Needs.Fatigue.ToString("F2", DisplayCulture))
+                .Append(" | Safe ").Append(agent.Needs.PerceivedSafety.ToString("F2", DisplayCulture)).Append('\n');
+
+            inspectorBuilder.Append("Values: wH ").Append(agent.Weights.HungerWeight.ToString("F2", DisplayCulture))
+                .Append(" wF ").Append(agent.Weights.FatigueWeight.ToString("F2", DisplayCulture))
+                .Append(" wS ").Append(agent.Weights.SafetyWeight.ToString("F2", DisplayCulture))
+                .Append(" | Cur ").Append(agent.Weights.Curiosity.ToString("F2", DisplayCulture))
+                .Append(" Risk ").Append(agent.Weights.RiskTolerance.ToString("F2", DisplayCulture)).Append('\n');
+
+            inspectorBuilder.Append("Scores: ");
+            if (agent.Decision.ScoreCount == 0)
+            {
+                inspectorBuilder.Append("none yet");
+            }
+            else
+            {
+                for (int i = 0; i < agent.Decision.ScoreCount; i++)
+                {
+                    if (i > 0) inspectorBuilder.Append(" | ");
+                    var sc = agent.Decision.GetTopScore(i);
+                    inspectorBuilder.Append(sc.Action);
+                    if (sc.TargetEntityId > 0)
+                        inspectorBuilder.Append('#').Append(sc.TargetEntityId);
+                    inspectorBuilder.Append(' ').Append(sc.Score.ToString("F2", DisplayCulture));
+                }
+            }
+
+            var mems = Snapshot.GetAgentMemory(agent.Id);
+            inspectorBuilder.Append("\nAgent Memory (").Append(mems.Count).Append("): ");
+            if (mems.Count == 0)
+            {
+                inspectorBuilder.Append("none observed");
+            }
+            else
+            {
+                int shown = Math.Min(3, mems.Count);
+                for (int i = 0; i < shown; i++)
+                {
+                    if (i > 0) inspectorBuilder.Append("; ");
+                    var m = mems[i];
+                    long age = Math.Max(0, Snapshot.Tick - m.LastObservedTick);
+                    inspectorBuilder.Append(m.Kind == WorldEntityKind.Food ? "F" : m.Kind == WorldEntityKind.Rest ? "R" : "D")
+                        .Append(m.EntityId).Append("@(")
+                        .Append(m.LastSeenPosition.X.ToString("F0", DisplayCulture)).Append(',')
+                        .Append(m.LastSeenPosition.Y.ToString("F0", DisplayCulture)).Append(") c")
+                        .Append(m.Confidence.ToString("F2", DisplayCulture)).Append(" a").Append(age);
+                }
+            }
+
+            ui.CognitionDetails.text = inspectorBuilder.ToString();
         }
 
         private void RefreshControls()
@@ -275,6 +464,11 @@ namespace Game.Simulation.Unity
             ui.Speed1Label.color = runtime.Speed == 1 ? ActiveColor : IdleColor;
             ui.Speed2Label.color = runtime.Speed == 2 ? ActiveColor : IdleColor;
             ui.Speed5Label.color = runtime.Speed == 5 ? ActiveColor : IdleColor;
+            if (ui.ToggleDangerLabel != null)
+            {
+                bool hasDanger = Snapshot != null && Snapshot.DangerSources.Any(d => d.Id == PrimaryDangerId);
+                ui.ToggleDangerLabel.text = hasDanger ? "Remove Danger" : "Place Danger";
+            }
         }
 
         private void RefreshTelemetry()

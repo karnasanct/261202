@@ -1,15 +1,25 @@
 # Architecture
 
-Core owns the clock, seeded world, independent agent state, immutable snapshots, decision policy, and tick backlog. The Unity viewer consumes snapshots and translates UI input and elapsed time into runtime commands.
+Core owns the clock, seeded world, independent agent state, immutable snapshots, perception and bounded memory, replaceable decision policies (`IAgentDecisionPolicy` for R0.2/R1 regression and `ICognitionPolicy` / `UtilityCognitionPolicy` for R2), authoritative conflict resolution, tick-stamped interventions, and tick backlog. The Unity viewer consumes immutable snapshots and translates UI input and elapsed time into runtime commands.
 
 | Assembly | Project references | Role |
 | --- | --- | --- |
-| `Game.Simulation.Core` | None | Simulation and scheduling. `noEngineReferences: true`. Compiled dependency is only `netstandard`. |
-| `Game.Simulation.Unity` | Core | Bootstrap indicator, viewer, and agent plot. |
+| `Game.Simulation.Core` | None | Simulation, cognition, and scheduling. `noEngineReferences: true`. Compiled dependency is only `netstandard 2.1.0.0`. |
+| `Game.Simulation.Unity` | Core | Bootstrap indicator, viewer, cognition inspector, intervention controls, and 2D agent/world plot. |
 | `Game.Simulation.Editor` | Unity | Scene and asset builders. Editor only. |
-| `Game.Simulation.Tests.EditMode` | Core | Core contracts and deterministic scheduler tests. |
-| `Game.Simulation.Tests.PlayMode` | Unity, Core | Bootstrap and viewer scene tests. |
+| `Game.Simulation.Tests.EditMode` | Core | Core contracts, deterministic scheduler, and R2 cognition/decision tests. |
+| `Game.Simulation.Tests.PlayMode` | Unity, Core | Bootstrap, viewer, and R2 cognition/intervention scene tests. |
 
-The compiled project graph is acyclic. The viewer uses uGUI and TMP, and the scene uses `InputSystemUIInputModule`. `SimulationViewer` runs at execution order `-50` to process elapsed time before UI events. It accrues elapsed time at the active speed before a pause or speed change. Each frame processes up to eight ticks and retains whole and fractional backlog.
+## R2 Cognition & Tick Pipeline
+
+The compiled project graph is strictly acyclic. In autonomous cognition mode (`SimulationWorld.CreateAutonomous`), each logical tick runs in three snapshot-consistent phases:
+
+1. **Perception & Memory (`PerceptionSystem`, `AgentMemory`)**: Every agent observes the same tick-start world state within its limited `PerceptionRadius` (`22.0`). Beliefs decay and expire over time (`DefaultMaxAgeTicks = 240`, bounded capacity `12`). Contradictory evidence invalidates stale beliefs only when the remembered location is re-observed within perception range; changes outside perception range remain stale.
+2. **Pure Decision (`ICognitionPolicy` / `UtilityCognitionPolicy`)**: Policies receive only self-state, current local observations, and the agent's own memory—never global world arrays. Candidates (`Flee`, `Eat`, `SeekFood`, `Rest`, `SeekRest`, `Explore`, `Idle`) are scored continuously by needs, individual weights, remembered confidence, and risk-aware movement lookahead, with commitment hysteresis (including smooth `Flee` exit hysteresis), urgent threat interruption, and deterministic tie-breaking.
+3. **Authoritative Application (`SimulationWorld`)**: Movement is clamped to authoritative speed and world bounds (no teleportation). Finite shared food consumption is resolved deterministically by `(distance squared ascending, AgentId ascending)`, never creating resources or going negative.
+
+## Viewer & Scene Builders
+
+The viewer uses uGUI and TMP, and the scene uses `InputSystemUIInputModule`. `SimulationViewer` runs at execution order `-50` to process elapsed time before UI events, accruing elapsed time at the active speed before a pause or speed change and processing up to eight ticks per frame while retaining backlog. The viewer separates `World Truth` from `Agent Memory` and renders food, rest, danger, perception radius, and remembered target overlays in `AgentPlot`.
 
 Use **Game > Simulation > Rebuild R0 Bootstrap Scene** or **Rebuild R0 Simulation Scene**. Both scenes are registered in Build Settings. Rebuilding the research scene retains its GUID and a single enabled entry.

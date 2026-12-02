@@ -131,3 +131,28 @@ Intel Core i7-12700H (20 logical processors), Windows x64 build 26300, .NET 10.0
 Each tick allocates a replacement agent-state array to preserve previously published snapshots. Allocation scales with population. At 10,000 agents the array crosses .NET's large-object threshold, and the timed run recorded 357 Gen 2 collections. The generation counts are cumulative by generation. These measurements characterize the placeholder Core workload on this host. Viewer frame rate and future policy costs require their own measurements.
 
 Deferred candidates include reusing or pooling state buffers with explicit snapshot ownership and profiling Viewer mesh updates independently. Any buffer change must preserve the read-only snapshot contract and deterministic replay.
+
+## 2026-12-02 — R2 implementation, QA patch, and closeout
+
+- Implemented individual agent cognition in `Game.Simulation.Core` (`CognitionTypes.cs`, `PerceptionSystem.cs`, `UtilityCognitionPolicy.cs`, `AgentState.cs`, `SimulationWorld.cs`, `SimulationRuntime.cs`) while preserving `PlaceholderDecisionPolicy` and `IAgentDecisionPolicy` for R0.2/R1 regression. Compiled `Game.Simulation.Core.dll` references only `netstandard 2.1.0.0`.
+- Perception and memory enforce a limited `PerceptionRadius` (`22.0`), bounded capacity (`12`), time-based confidence decay/expiry (`240` ticks), and contradictory-evidence invalidation only when a remembered location is re-observed within perception range. Policies receive only self-state, local observations, and own memory.
+- Authoritative tick execution separates snapshot-consistent perception/decision from validation/application. Finite shared food conflict resolves deterministically by `(distance squared ascending, AgentId ascending)` without creating resources or producing negative quantities (slight deterministic low-ID tie-break bias on exact equidistance).
+- Upgraded `AgentPlot.cs`, `SimulationViewer.cs`, and `SimulationSceneBuilder.cs` to render food, rest, danger, perception range, and remembered targets (`+Memory`), separate `World Truth` from `Agent Memory`, and expose deterministic intervention controls (`Move Food 1`, `Remove Food 1`, `Replenish`, `Place/Remove Danger`). Rebuilt `R0_Simulation.unity` cleanly; `R0_Bootstrap.unity` remained untouched.
+- **R2 QA Patch (Risk-Aware Decision Stability)**: Live QA identified occasional post-flee oscillation back into danger zones. Root causes were (1) a step-function cliff (`Math.Max(..., 1.85 * SafetyWeight)`) at `urgentRange`, (2) insufficient `Flee` exit hysteresis, and (3) risk-blind `Explore` waypoints and movement lookahead. Fixed in `UtilityCognitionPolicy.cs` by making `Flee` utility smooth and continuous (retaining `hasUrgentThreat` strictly for commitment interruption), adding `Flee` exit hysteresis (`fleeThreshold * 0.55`, `FleeCommitmentBonus = 0.22`), and adding memory-only `EvaluateMovementDangerPenalty` + `PickRiskAwareExploreWaypoint` while preserving intentional high-need/high-risk-tolerance risk-taking. Added two regression tests in `CognitionAndDecisionTests.cs`.
+- **Final Verified Results (Post-Patch)**: Unity `6000.6.11f1` compiled cleanly (`compilationFailed: false`, 0 console errors, 0 console warnings). All **30/30** EditMode tests passed (`0` failed, `0` skipped, `0` inconclusive), and all **5/5** scoped PlayMode tests (`Game.Simulation.Tests.PlayMode`) passed (`0` failed, `0` skipped, `0` inconclusive).
+- Director Live QA approved R2 (including the stability patch) on 2026-12-02. Next milestone: **R3 — Agent Interaction & Resource Circulation**.
+
+### Headless R2 Core performance (Pre-Patch Baseline)
+
+> **Note:** These measurements were collected on the **pre-patch R2 implementation** (prior to the `UtilityCognitionPolicy.cs` risk-aware stability patch) and represent a different workload from R1's placeholder movement policy. The stability patch adds a constant-time 2.5-tick lookahead check per movement candidate and up to 3 candidate checks on new explore waypoint selection; post-patch benchmark rerun was not requested for closeout.
+
+Windows x64 (`26300`), `.NET 10.0.15` Release, single thread, tiered compilation disabled, `Stopwatch` 10 MHz. `SimulationWorld.CreateAutonomous(seed: 42, population: N)`, 2,000 warmup ticks, `Reset()`, and 5,000 timed ticks of `SimulationWorld.Step()`. Snapshot creation and Unity rendering were outside the timed loop.
+
+| Agents | Mean ms/tick | Median ms/tick | P95 ms/tick | Allocated bytes/tick | Gen 0 / 1 / 2 collections |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 10 | 0.008548 | 0.008400 | 0.013200 | 2,496 | 0 / 0 / 0 |
+| 100 | 0.074552 | 0.067400 | 0.106700 | 23,376 | 9 / 0 / 0 |
+| 1,000 | 0.932853 | 0.942700 | 1.437400 | 232,176 | 357 / 357 / 357 |
+
+**Known performance limitations**: `AgentState` carries an inline `AgentDecisionSummary` (top 3 candidate scores), increasing struct size (~232 bytes/agent). At 1,000 agents, the per-tick replacement `AgentState[]` (~232 KB) exceeds .NET's 85 KB Large Object Heap threshold, causing Gen 2 collections. Pooling state buffers or separating cold decision summaries from hot agent state remains a deferred optimization candidate.
+

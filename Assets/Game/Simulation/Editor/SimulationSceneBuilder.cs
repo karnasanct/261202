@@ -24,6 +24,9 @@ namespace Game.Simulation.Editor
         private static readonly Color Muted = new Color32(151, 175, 189, 255);
         private static readonly Color Teal = new Color32(102, 220, 198, 255);
         private static readonly Color Amber = new Color32(255, 199, 112, 255);
+        private static readonly Color Green = new Color32(118, 214, 114, 255);
+        private static readonly Color Blue = new Color32(98, 178, 238, 255);
+        private static readonly Color Red = new Color32(238, 92, 88, 255);
 
         [MenuItem("Game/Simulation/Rebuild R0 Simulation Scene")]
         private static void RebuildFromMenu()
@@ -88,31 +91,34 @@ namespace Game.Simulation.Editor
             {
                 var backdrop = Block(canvas, "Background", Background);
                 var content = Place(backdrop, "Content", Vector2.zero, Vector2.one,
-                    new Vector2(24, 24), new Vector2(-24, -12));
+                    new Vector2(20, 16), new Vector2(-20, -10));
                 BuildHeader(content, ui);
 
+                const float sidebarWidth = 448f;
+                const float headerHeight = 138f;
+
                 var map = Place(content, "World Map", Vector2.zero, Vector2.one,
-                    Vector2.zero, new Vector2(-394, -151));
+                    Vector2.zero, new Vector2(-(sidebarWidth + 14f), -headerHeight));
                 Paint(map, Card);
                 BuildMap(map, ui);
 
                 var sidebar = Place(content, "Controls and Inspection", Vector2.right, Vector2.one,
-                    new Vector2(-378, 0), new Vector2(0, -151));
+                    new Vector2(-sidebarWidth, 0), new Vector2(0, -headerHeight));
                 Paint(sidebar, Card);
                 BuildSidebar(sidebar, ui);
             }
 
             private void BuildHeader(RectTransform parent, SimulationViewer.Bindings ui)
             {
-                Text(Top(parent, "Title", 1, 40), "World Simulation", 34, Ink, FontStyles.Bold);
-                Text(Top(parent, "Subtitle", 42, 20), "10 logical ticks per simulated second", 16, Muted);
+                Text(Top(parent, "Title", 0, 36), "World Simulation — R2 Cognition", 30, Ink, FontStyles.Bold);
+                Text(Top(parent, "Subtitle", 36, 18), "10 logical ticks/s · Autonomous perception, memory & utility decisions", 14, Muted);
 
                 var state = Place(parent, "Playback Status", Vector2.one, Vector2.one,
-                    new Vector2(-126, -47), new Vector2(0, -11));
+                    new Vector2(-126, -44), new Vector2(0, -8));
                 Paint(state, Card);
                 ui.Status = Text(Fill(state, "Status"), "PAUSED", 16, Muted, FontStyles.Bold, true);
 
-                var strip = Top(parent, "Telemetry", 76, 58);
+                var strip = Top(parent, "Telemetry", 64, 56);
                 ui.SimTime = Metric(strip, 0, "SIM TIME", "0.00 s");
                 ui.Tick = Metric(strip, 1, "TICK", "0");
                 ui.Population = Metric(strip, 2, "POPULATION", "8");
@@ -127,72 +133,106 @@ namespace Game.Simulation.Editor
                     new Vector2((index + 1) / 6f, 1), Vector2.zero,
                     new Vector2(index == 5 ? 0 : -8, 0));
                 Paint(cell, Card);
-                Text(Top(cell, "Caption", 5, 20, 12), label, 13, Muted, FontStyles.Bold);
-                return Text(Top(cell, "Value", 24, 28, 12), value, 23, Ink, FontStyles.Bold);
+                Text(Top(cell, "Caption", 4, 18, 12), label, 12, Muted, FontStyles.Bold);
+                return Text(Top(cell, "Value", 22, 28, 12), value, 22, Ink, FontStyles.Bold);
             }
 
             private void BuildMap(RectTransform map, SimulationViewer.Bindings ui)
             {
-                Text(Top(map, "Map Title", 12, 30, 16), "World map", 24, Ink, FontStyles.Bold);
-                Text(Top(map, "Map Help", 45, 20, 16), "Click an agent to inspect its current position.", 15, Muted);
+                Text(Top(map, "Map Title", 10, 28, 16), "World map", 22, Ink, FontStyles.Bold);
+                Text(Top(map, "Map Help", 38, 18, 16),
+                    "Click an agent to inspect perception range, memory ghosts (+), needs, and decision scores.", 14, Muted);
                 var plot = Place(map, "Agent Plot", Vector2.zero, Vector2.one,
-                    new Vector2(7, 49), new Vector2(-7, -73));
+                    new Vector2(7, 46), new Vector2(-7, -62));
                 ui.Plot = plot.gameObject.AddComponent<AgentPlot>();
 
                 ui.Dimensions = Text(Place(map, "Bounds", Vector2.zero, Vector2.right,
-                    new Vector2(16, 14), new Vector2(-190, 39)), "", 15, Muted);
+                    new Vector2(16, 12), new Vector2(-430, 36)), "", 14, Muted);
+
                 Text(Place(map, "Agent Legend", Vector2.right, Vector2.right,
-                    new Vector2(-169, 14), new Vector2(-104, 39)), "Agent", 15, Teal, FontStyles.Bold);
+                    new Vector2(-420, 12), new Vector2(-362, 36)), "Agent", 14, Teal, FontStyles.Bold);
                 Text(Place(map, "Selection Legend", Vector2.right, Vector2.right,
-                    new Vector2(-91, 14), new Vector2(-14, 39)), "Selected", 15, Amber, FontStyles.Bold);
+                    new Vector2(-356, 12), new Vector2(-282, 36)), "Selected", 14, Amber, FontStyles.Bold);
+                Text(Place(map, "Food Legend", Vector2.right, Vector2.right,
+                    new Vector2(-272, 12), new Vector2(-224, 36)), "Food", 14, Green, FontStyles.Bold);
+                Text(Place(map, "Rest Legend", Vector2.right, Vector2.right,
+                    new Vector2(-216, 12), new Vector2(-172, 36)), "Rest", 14, Blue, FontStyles.Bold);
+                Text(Place(map, "Danger Legend", Vector2.right, Vector2.right,
+                    new Vector2(-164, 12), new Vector2(-100, 36)), "Danger", 14, Red, FontStyles.Bold);
+                Text(Place(map, "Memory Legend", Vector2.right, Vector2.right,
+                    new Vector2(-92, 12), new Vector2(-12, 36)), "+Memory", 14, Amber, FontStyles.Bold);
             }
 
             private void BuildSidebar(RectTransform sidebar, SimulationViewer.Bindings ui)
             {
-                Section(sidebar, 14, "Playback");
-                var row = Top(sidebar, "Playback Controls", 49, 38, 16);
+                // Playback (top: 10..112)
+                Section(sidebar, 10, "Playback");
+                var row = Top(sidebar, "Playback Controls", 36, 32, 14);
                 ui.RunPause = MakeButton(Cell(row, 0, 3, "Run Pause Button"), "Run", out ui.RunLabel, true);
                 ui.Step = MakeButton(Cell(row, 1, 3, "Step Button"), "Step", out _);
                 ui.Reset = MakeButton(Cell(row, 2, 3, "Reset Button"), "Reset", out _);
 
-                row = Top(sidebar, "Speed Controls", 95, 34, 16);
+                row = Top(sidebar, "Speed Controls", 74, 28, 14);
                 ui.Speed1 = MakeButton(Cell(row, 0, 3, "Speed 1 Button"), "1x", out ui.Speed1Label);
                 ui.Speed2 = MakeButton(Cell(row, 1, 3, "Speed 2 Button"), "2x", out ui.Speed2Label);
                 ui.Speed5 = MakeButton(Cell(row, 2, 3, "Speed 5 Button"), "5x", out ui.Speed5Label);
 
-                Divider(sidebar, 150);
-                Section(sidebar, 162, "Agent inspection");
-                ui.Selection = Text(Top(sidebar, "Selected Agent", 193, 32, 16), "No agent selected", 17, Amber);
-                row = Top(sidebar, "Selection Controls", 232, 33, 16);
+                // Agent inspection (top: 112..294)
+                Divider(sidebar, 110);
+                Section(sidebar, 116, "Agent inspection");
+                ui.Selection = Text(Top(sidebar, "Selected Agent", 142, 24, 14), "No agent selected", 15, Amber, FontStyles.Bold);
+                ui.CognitionDetails = Text(Top(sidebar, "Cognition Details", 168, 88, 14),
+                    "Select an agent to inspect needs, values, memory, and scores.", 12.5f, Ink);
+                ui.CognitionDetails.alignment = TextAlignmentOptions.TopLeft;
+                ui.CognitionDetails.textWrappingMode = TextWrappingModes.Normal;
+
+                row = Top(sidebar, "Selection Controls", 260, 28, 14);
                 ui.Previous = MakeButton(Cell(row, 0, 2, "Previous Agent Button"), "Previous", out _);
                 ui.Next = MakeButton(Cell(row, 1, 2, "Next Agent Button"), "Next", out _);
 
-                Divider(sidebar, 284);
-                Section(sidebar, 296, "World settings");
-                row = Top(sidebar, "Population and Seed", 332, 58, 16);
+                // World truth & interventions (top: 296..412)
+                Divider(sidebar, 296);
+                Section(sidebar, 302, "World state & interventions");
+                ui.WorldTruth = Text(Top(sidebar, "World Truth", 328, 34, 14), "", 12.5f, Green);
+                ui.WorldTruth.alignment = TextAlignmentOptions.TopLeft;
+                ui.WorldTruth.textWrappingMode = TextWrappingModes.Normal;
+
+                row = Top(sidebar, "Food Interventions", 364, 28, 14);
+                ui.MoveFood = MakeButton(Cell(row, 0, 2, "Move Food Button"), "Move Food 1", out _);
+                ui.RemoveFood = MakeButton(Cell(row, 1, 2, "Remove Food Button"), "Remove Food 1", out _);
+
+                row = Top(sidebar, "Scenario Interventions", 398, 28, 14);
+                ui.ReplenishFood = MakeButton(Cell(row, 0, 2, "Replenish Food Button"), "Replenish", out _);
+                ui.ToggleDanger = MakeButton(Cell(row, 1, 2, "Toggle Danger Button"), "Place Danger", out ui.ToggleDangerLabel);
+
+                // World settings (top: 434..604)
+                Divider(sidebar, 434);
+                Section(sidebar, 440, "World settings");
+                row = Top(sidebar, "Population and Seed", 466, 46, 14);
                 ui.PopulationField = MakeField(Cell(row, 0, 2, "Population"), "Population", "8", false);
                 ui.SeedField = MakeField(Cell(row, 1, 2, "Seed"), "Seed", "42", false);
-                row = Top(sidebar, "Dimensions", 396, 58, 16);
+                row = Top(sidebar, "Dimensions", 516, 46, 14);
                 ui.WidthField = MakeField(Cell(row, 0, 2, "Width"), "Width", "100", true);
                 ui.HeightField = MakeField(Cell(row, 1, 2, "Height"), "Height", "100", true);
-                ui.Apply = MakeButton(Top(sidebar, "Apply Settings Button", 467, 37, 16), "Apply & reset", out _);
-                ui.Validation = Text(Top(sidebar, "Validation", 505, 39, 16), "", 14, Amber);
+                ui.Apply = MakeButton(Top(sidebar, "Apply Settings Button", 568, 30, 14), "Apply & reset", out _);
+                ui.Validation = Text(Top(sidebar, "Validation", 600, 22, 14), "", 12.5f, Amber);
                 ui.Validation.textWrappingMode = TextWrappingModes.Normal;
 
-                Divider(sidebar, 551);
-                Section(sidebar, 563, "Recent events");
-                ui.Events = Text(Top(sidebar, "Event Log", 600, 112, 16), "", 14, Muted);
+                // Recent events (top: 626..730)
+                Divider(sidebar, 626);
+                Section(sidebar, 632, "Recent events");
+                ui.Events = Text(Top(sidebar, "Event Log", 658, 86, 14), "", 12.5f, Muted);
                 ui.Events.alignment = TextAlignmentOptions.TopLeft;
             }
 
             private void Section(RectTransform parent, float top, string title)
             {
-                Text(Top(parent, title, top, 26, 16), title, 20, Ink, FontStyles.Bold);
+                Text(Top(parent, title, top, 22, 14), title, 16.5f, Ink, FontStyles.Bold);
             }
 
             private static void Divider(RectTransform parent, float top)
             {
-                Paint(Top(parent, "Divider", top, 1, 16), ButtonFace);
+                Paint(Top(parent, "Divider", top, 1, 14), ButtonFace);
             }
 
             private Button MakeButton(RectTransform target, string title, out TMP_Text label, bool primary = false)
@@ -208,21 +248,21 @@ namespace Game.Simulation.Editor
                 colors.selectedColor = new Color32(210, 230, 233, 255);
                 colors.disabledColor = new Color32(128, 142, 150, 255);
                 button.colors = colors;
-                label = Text(Fill(target, "Label"), title, 16, primary ? Background : Ink, FontStyles.Bold, true);
+                label = Text(Fill(target, "Label"), title, 14, primary ? Background : Ink, FontStyles.Bold, true);
                 return button;
             }
 
             private TMP_InputField MakeField(RectTransform target, string title, string value, bool fractional)
             {
-                Text(Top(target, "Caption", 0, 20), title, 14, Muted);
+                Text(Top(target, "Caption", 0, 16), title, 12.5f, Muted);
                 var frame = Place(target, title + " Input", Vector2.zero, Vector2.right,
-                    Vector2.zero, new Vector2(0, 35));
+                    Vector2.zero, new Vector2(0, 28));
                 var face = Paint(frame, Field);
                 face.raycastTarget = true;
                 var viewport = Place(frame, "Text Area", Vector2.zero, Vector2.one,
-                    new Vector2(8, 2), new Vector2(-8, -2));
+                    new Vector2(6, 2), new Vector2(-6, -2));
                 viewport.gameObject.AddComponent<RectMask2D>();
-                var text = Text(Fill(viewport, "Value"), "", 17, Ink);
+                var text = Text(Fill(viewport, "Value"), "", 15, Ink);
                 var field = frame.gameObject.AddComponent<TMP_InputField>();
                 field.targetGraphic = face;
                 field.textViewport = viewport;
@@ -254,7 +294,7 @@ namespace Game.Simulation.Editor
             {
                 return Place(parent, name, new Vector2((float)index / count, 0),
                     new Vector2((float)(index + 1) / count, 1), Vector2.zero,
-                    new Vector2(index == count - 1 ? 0 : -8, 0));
+                    new Vector2(index == count - 1 ? 0 : -6, 0));
             }
 
             private static RectTransform Top(RectTransform parent, string name, float top, float height, float inset = 0)
