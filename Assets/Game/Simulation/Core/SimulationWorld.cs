@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Game.Simulation.Core
 {
-    public sealed class SimulationWorld
+    public sealed partial class SimulationWorld
     {
         public const double Width = 100;
         public const double Height = 100;
@@ -170,9 +171,9 @@ namespace Game.Simulation.Core
         public SimulationWorld(int seed, ICognitionPolicy cognitionPolicy,
             int ticksPerSecond = WorldClock.DefaultTicksPerSecond, int population = InitialAgentCount,
             double width = Width, double height = Height, bool populateDefaultWorld = true,
-            bool enableResourceCirculation = false)
+            bool enableResourceCirculation = false, RenewalSettings renewal = null)
             : this(seed, null, cognitionPolicy ?? throw new ArgumentNullException(nameof(cognitionPolicy)),
-                ticksPerSecond, population, width, height, populateDefaultWorld, enableResourceCirculation)
+                ticksPerSecond, population, width, height, populateDefaultWorld, enableResourceCirculation, renewal)
         {
         }
 
@@ -225,7 +226,7 @@ namespace Game.Simulation.Core
             double width,
             double height,
             bool populateDefaultWorld,
-            bool enableResourceCirculation)
+            bool enableResourceCirculation, RenewalSettings renewal = null)
         {
             if (population < 0)
                 throw new ArgumentOutOfRangeException(nameof(population));
@@ -240,6 +241,7 @@ namespace Game.Simulation.Core
             WorldHeight = height;
             this.populateDefaultWorld = populateDefaultWorld;
             this.resourceCirculationEnabled = enableResourceCirculation;
+            this.renewal = renewal;
             clock = new WorldClock(ticksPerSecond);
             this.legacyPolicy = legacyPolicy;
             this.cognitionPolicy = cognitionPolicy;
@@ -302,7 +304,7 @@ namespace Game.Simulation.Core
                 dangerSources.Length == 0 ? Array.Empty<DangerSourceState>() : (DangerSourceState[])dangerSources.Clone(),
                 memoryCopies,
                 GetLedgerSnapshot(),
-                recentTrades.Count == 0 ? Array.Empty<TradeRecord>() : recentTrades.ToArray());
+                recentTrades.Count == 0 ? Array.Empty<TradeRecord>() : recentTrades.ToArray(), GetSourceOperations());
         }
 
         public IReadOnlyList<MemoryEntry> GetAgentMemory(int agentId)
@@ -378,6 +380,7 @@ namespace Game.Simulation.Core
             }
 
             foodSources = copy;
+            SyncRenewalClocks(ResourceKind.Food, copy.Select(source => source.Id));
             double newTotal = SumFoodSources(foodSources);
             if (Tick == 0)
             {
@@ -408,6 +411,7 @@ namespace Game.Simulation.Core
             }
 
             fuelSources = copy;
+            SyncRenewalClocks(ResourceKind.Fuel, copy.Select(source => source.Id));
             int newTotal = SumFuelSources(fuelSources);
             if (Tick == 0)
             {
@@ -473,6 +477,7 @@ namespace Game.Simulation.Core
                 return false;
 
             debugFoodRemovals += foodSources[index].Quantity;
+            ForgetRenewalClock(ResourceKind.Food, foodId);
 
             var next = new FoodSourceState[foodSources.Length - 1];
             if (index > 0)
@@ -580,6 +585,7 @@ namespace Game.Simulation.Core
                 }
 
                 fuelSources = nextFuel;
+
             }
         }
 
@@ -786,6 +792,8 @@ namespace Game.Simulation.Core
             if (resourceCirculationEnabled && count > 1)
                 spatialGrid.Rebuild(agents, WorldWidth, WorldHeight, PerceptionSystem.DefaultPerceptionRadius);
 
+            var visibleFood = disabledCount == 0 ? foodSources : Array.FindAll(foodSources, source => !IsDisabled(ResourceKind.Food, source.Id));
+            var visibleFuel = disabledCount == 0 ? fuelSources : Array.FindAll(fuelSources, source => !IsDisabled(ResourceKind.Fuel, source.Id));
             // Phase 1 & 2: Snapshot-consistent perception, memory update, and pure intent generation.
             for (int i = 0; i < count; i++)
             {
@@ -797,8 +805,8 @@ namespace Game.Simulation.Core
                     agent.Position,
                     agent.PerceptionRadius,
                     nextTick,
-                    foodSources,
-                    fuelSources,
+                    visibleFood,
+                    visibleFuel,
                     restLocations,
                     dangerSources,
                     resourceCirculationEnabled ? agents : null,
@@ -879,7 +887,7 @@ namespace Game.Simulation.Core
                     continue;
 
                 int foodIdx = FindFoodIndex(nextFood, intent.TargetEntityId);
-                if (foodIdx < 0 || nextFood[foodIdx].IsDepleted)
+                if (foodIdx < 0 || nextFood[foodIdx].IsDepleted || IsDisabled(ResourceKind.Food, nextFood[foodIdx].Id))
                     continue;
 
                 double distSq = PerceptionSystem.DistanceSquared(agents[i].Position, nextFood[foodIdx].Position);
@@ -938,7 +946,7 @@ namespace Game.Simulation.Core
                         continue;
 
                     int fuelIdx = FindFuelIndex(nextFuel, intent.TargetEntityId);
-                    if (fuelIdx < 0 || nextFuel[fuelIdx].IsDepleted)
+                    if (fuelIdx < 0 || nextFuel[fuelIdx].IsDepleted || IsDisabled(ResourceKind.Fuel, nextFuel[fuelIdx].Id))
                         continue;
 
                     double distSq = PerceptionSystem.DistanceSquared(agents[i].Position, nextFuel[fuelIdx].Position);
@@ -1076,6 +1084,7 @@ namespace Game.Simulation.Core
             clock.Step();
             foodSources = nextFood;
             fuelSources = nextFuel;
+            RenewSources();
             agents = nextAgents;
         }
 
@@ -1361,6 +1370,7 @@ namespace Game.Simulation.Core
             dangerSources = Array.Empty<DangerSourceState>();
             initialWorldFood = SumFoodSources(foodSources);
             initialWorldFuel = SumFuelSources(fuelSources);
+            ResetRenewal();
         }
 
         private FoodSourceState[] CreateInitialFoodSources()
@@ -1374,7 +1384,7 @@ namespace Game.Simulation.Core
             double[] anchorY = resourceCirculationEnabled
                 ? new[] { 0.26, 0.72, 0.48 }
                 : new[] { 0.26, 0.74, 0.22 };
-            double maxQty = resourceCirculationEnabled ? DefaultR3FoodMaxQuantity : DefaultFoodMaxQuantity;
+            double maxQty = renewal?.FoodCapacity ?? (resourceCirculationEnabled ? DefaultR3FoodMaxQuantity : DefaultFoodMaxQuantity);
 
             var list = new FoodSourceState[3];
             for (int i = 0; i < 3; i++)
@@ -1405,7 +1415,7 @@ namespace Game.Simulation.Core
                 var pos = bounds.Clamp(new WorldPosition(
                     (anchorX[i] + jitterX) * WorldWidth,
                     (anchorY[i] + jitterY) * WorldHeight));
-                list[i] = new FuelSourceState(i + 1, pos, DefaultFuelMaxQuantity, DefaultFuelMaxQuantity);
+                list[i] = new FuelSourceState(i + 1, pos, renewal?.FuelCapacity ?? DefaultFuelMaxQuantity, renewal?.FuelCapacity ?? DefaultFuelMaxQuantity);
             }
 
             return list;
@@ -1539,7 +1549,7 @@ namespace Game.Simulation.Core
             DangerSourceState[] dangerSources = null,
             MemoryEntry[][] agentMemories = null,
             ResourceLedgerSnapshot ledger = default,
-            TradeRecord[] recentTrades = null)
+            TradeRecord[] recentTrades = null, SourceOperation[] sourceOperations = null)
         {
             Seed = seed;
             Tick = tick;
@@ -1553,6 +1563,7 @@ namespace Game.Simulation.Core
             Ledger = ledger;
             RecentTrades = Array.AsReadOnly(recentTrades ?? Array.Empty<TradeRecord>());
             this.agentMemories = agentMemories;
+            SourceOperations = Array.AsReadOnly(sourceOperations ?? Array.Empty<SourceOperation>());
         }
 
         public int Seed { get; }
@@ -1565,6 +1576,7 @@ namespace Game.Simulation.Core
         public IReadOnlyList<RestLocationState> RestLocations { get; }
         public IReadOnlyList<DangerSourceState> DangerSources { get; }
         public ResourceLedgerSnapshot Ledger { get; }
+        public IReadOnlyList<SourceOperation> SourceOperations { get; }
         public IReadOnlyList<TradeRecord> RecentTrades { get; }
 
         public IReadOnlyList<MemoryEntry> GetAgentMemory(int agentId)

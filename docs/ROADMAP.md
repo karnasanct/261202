@@ -7,7 +7,8 @@
 | R0.3 + R1 | Interactive research viewer, deterministic playback controls, telemetry, and headless scaling baseline | Director Live QA approved |
 | R2 | Autonomous Agent Cognition & Decision-Making (including risk-aware decision stability patch) | Director Live QA approved |
 | R3 | Agent Interaction & Resource Circulation | Director video Live QA approved. |
+| R4 | Renewable Resources & Emergent Adaptation | Director approved. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 
-**Next** — R4 Renewable Resources & Emergent Adaptation.
+**Proposed next** — R5 Scalability & Performance, pending a separate work order.

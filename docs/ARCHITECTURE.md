@@ -27,3 +27,7 @@ Use **Game > Simulation > Rebuild R0 Bootstrap Scene** or **Rebuild R0 Simulatio
 ## R3 resource circulation
 
 The pure Core owns source stocks, individual inventories, local observations, voluntary atomic barter and the conservation ledger. Unity displays snapshots and submits explicit source interventions. The R3 world uses finite sources, while the earlier reference scenarios remain available.
+
+## R4 renewal and interventions
+
+Core owns per-site renewal clocks. Eligible, accessible sites with room earn one unit per configured interval. Full, suspended, and disabled sites accrue no renewal credit. Depletion leaves a recoverable site, while removal drops the site and its clock for the current run. Disabled sites are unavailable to harvest and absent from local observations. Agents update memories through the existing perception rules. The ledger accounts for natural inflow, debug injections and removals, and consumption. Harvest and barter transfer existing units. Unity renders snapshots and submits interventions through the adapter. The Core dependency remains netstandard only, and the project assembly graph is acyclic.

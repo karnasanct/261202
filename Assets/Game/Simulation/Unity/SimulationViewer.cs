@@ -58,6 +58,12 @@ namespace Game.Simulation.Unity
             public Button ReplenishFood;
             public Button ToggleDanger;
             public Button Apply;
+            public Button Scenario;
+            public Button SelectSite;
+            public Button SuspendRenewal;
+            public Button Access;
+            public Button DepleteSite;
+            public TMP_Text Ecology;
             public TMP_InputField PopulationField;
             public TMP_InputField WidthField;
             public TMP_InputField HeightField;
@@ -70,6 +76,11 @@ namespace Game.Simulation.Unity
         [SerializeField] private float initialWidth = (float)SimulationWorld.Width;
         [SerializeField] private float initialHeight = (float)SimulationWorld.Height;
 
+        private bool renewable = true;
+        private int selectedSite;
+        private long sampleTick;
+        private ResourceLedgerSnapshot sampleLedger;
+        private string lastWindow;
         private readonly Stopwatch frameClock = new Stopwatch();
         private readonly Stopwatch processingClock = new Stopwatch();
         private readonly Queue<string> events = new Queue<string>();
@@ -106,6 +117,11 @@ namespace Game.Simulation.Unity
             if (ui.ToggleDanger != null) ui.ToggleDanger.onClick.AddListener(TogglePrimaryDanger);
             ui.Plot.AgentClicked += SelectAgent;
 
+            ui.Scenario?.onClick.AddListener(ToggleScenario);
+            ui.SelectSite?.onClick.AddListener(CycleSite);
+            ui.SuspendRenewal?.onClick.AddListener(() => ChangeSource(0));
+            ui.Access?.onClick.AddListener(() => ChangeSource(1));
+            ui.DepleteSite?.onClick.AddListener(() => ChangeSource(2));
             CreateWorld(initialPopulation, initialWidth, initialHeight, initialSeed);
             frameClock.Start();
         }
@@ -290,14 +306,19 @@ namespace Game.Simulation.Unity
 
         private void CreateWorld(int population, double width, double height, int seed)
         {
-            runtime = new SimulationRuntime(SimulationWorld.CreateResourceCirculation(
-                seed: seed, population: population, width: width, height: height));
+            runtime = new SimulationRuntime(renewable
+                ? SimulationWorld.CreateRenewable(seed, population, width, height)
+                : SimulationWorld.CreateResourceCirculation(seed, population, width, height));
             ResetPresentation();
         }
 
         private void ResetPresentation()
         {
             events.Clear();
+            selectedSite = 0;
+            sampleTick = 0;
+            sampleLedger = default;
+            lastWindow = "Sampling the first 100 ticks";
             SelectedAgentId = null;
             hasRun = false;
             lastTickMilliseconds = 0;
@@ -383,6 +404,7 @@ namespace Game.Simulation.Unity
         private void PublishSnapshot()
         {
             Snapshot = runtime.GetSnapshot();
+            RefreshEcology();
             RefreshSelection();
             RefreshWorldTruth();
         }
@@ -560,8 +582,96 @@ namespace Game.Simulation.Unity
             }
         }
 
+        private void ToggleScenario()
+        {
+            renewable = !renewable;
+            CreateWorld(Snapshot.Agents.Count, Snapshot.Width, Snapshot.Height, Snapshot.Seed);
+        }
+
+        private void CycleSite()
+        {
+            if (Snapshot.SourceOperations.Count == 0)
+                return;
+            selectedSite = (selectedSite + 1) % Snapshot.SourceOperations.Count;
+            RefreshEcology();
+        }
+
+        private void ChangeSource(int operation)
+        {
+            if (Snapshot.SourceOperations.Count == 0)
+                return;
+            var site = Snapshot.SourceOperations[Math.Min(selectedSite, Snapshot.SourceOperations.Count - 1)];
+            bool changed;
+            string label;
+            switch (operation)
+            {
+                case 0:
+                    changed = runtime.SetRenewalSuspended(site.Kind, site.Id, !site.Suspended);
+                    label = site.Suspended ? "Restored renewal" : "Suspended renewal";
+                    break;
+                case 1:
+                    changed = runtime.SetSourceDisabled(site.Kind, site.Id, !site.Disabled);
+                    label = site.Disabled ? "Restored access" : "Disabled access";
+                    break;
+                default:
+                    changed = runtime.DepleteSource(site.Kind, site.Id);
+                    label = "Depleted stock";
+                    break;
+            }
+            if (!changed)
+                return;
+            PublishSnapshot();
+            RefreshTelemetry();
+            AddEvent($"{label}: {site.Kind} {site.Id}");
+        }
+
+        private void RefreshEcology()
+        {
+            if (ui.Ecology == null)
+                return;
+            var sites = Snapshot.SourceOperations;
+            string detail = "Finite reference";
+            bool hasSites = sites.Count > 0;
+            ui.SelectSite.interactable = hasSites;
+            ui.SuspendRenewal.interactable = hasSites;
+            ui.Access.interactable = hasSites;
+            ui.DepleteSite.interactable = hasSites;
+            if (hasSites)
+            {
+                var site = sites[Math.Min(selectedSite, sites.Count - 1)];
+                double stock, capacity;
+                if (site.Kind == ResourceKind.Food)
+                {
+                    var source = Snapshot.FoodSources.First(item => item.Id == site.Id);
+                    stock = source.Quantity;
+                    capacity = source.MaxQuantity;
+                }
+                else
+                {
+                    var source = Snapshot.FuelSources.First(item => item.Id == site.Id);
+                    stock = source.Quantity;
+                    capacity = source.MaxQuantity;
+                }
+                string status = site.Disabled ? "disabled" : site.Suspended ? "renewal suspended" : "active";
+                detail = $"{site.Kind} {site.Id} {stock}/{capacity} | +1/{site.Interval} eligible ticks | {status}";
+            }
+            var ledger = Snapshot.Ledger;
+            int unmet = Snapshot.Agents.Count(agent => agent.Needs.Hunger >= 0.8);
+            double fatigue = Snapshot.Agents.Count == 0 ? 0 : Snapshot.Agents.Average(agent => agent.Needs.Fatigue);
+            if (Snapshot.Tick - sampleTick >= 100)
+            {
+                lastWindow = FormattableString.Invariant(
+                    $"T{sampleTick + 1}-{Snapshot.Tick}: +F/W {ledger.NaturalFoodRegrowth - sampleLedger.NaturalFoodRegrowth}/{ledger.NaturalFuelRegrowth - sampleLedger.NaturalFuelRegrowth} | harvest {ledger.FoodHarvested - sampleLedger.FoodHarvested}/{ledger.FuelHarvested - sampleLedger.FuelHarvested} | use {ledger.FoodConsumed - sampleLedger.FoodConsumed}/{ledger.FuelConsumed - sampleLedger.FuelConsumed} | trade OK/no {ledger.CompletedTrades - sampleLedger.CompletedTrades}/{ledger.RefusedTrades - sampleLedger.RefusedTrades}");
+                sampleTick = Snapshot.Tick;
+                sampleLedger = ledger;
+            }
+            ui.Ecology.text = FormattableString.Invariant(
+                $"World truth | {detail}\nSince reset: renewal F/W {ledger.NaturalFoodRegrowth}/{ledger.NaturalFuelRegrowth} | debug in {ledger.DebugFoodInjections}/{ledger.DebugFuelInjections}\nHunger >= 0.8: {unmet}/{Snapshot.Agents.Count} | mean fatigue {fatigue:F2}\n{lastWindow}");
+        }
+
         private void RefreshTelemetry()
         {
+            RefreshEcology();
             ui.SimTime.text = FormattableString.Invariant($"{runtime.ElapsedSeconds:F2} s");
             ui.Tick.text = Snapshot.Tick.ToString("N0", DisplayCulture);
             ui.Population.text = Snapshot.Agents.Count.ToString("N0", DisplayCulture);

@@ -172,3 +172,26 @@ Headless benchmark reported on Windows x64, .NET 10.0.15 Release, single thread,
 | 1000 | 8.2518 | 12.4459 | 312383 | 582 / 42943 |
 
 At 1,000 agents, Gen 0/1/2 counts were 90 each. Large state arrays and dense peer evaluation remain limits. Separately, the 5,000-agent viewer video showed backlog at 5x, recovery at 1x, and rapid depletion at unchanged supply. That run was a viewer stress observation.
+
+## 2026-12-02 — R4 closeout
+
+- Director approval was explicitly received. No R4 video or observation notes were supplied for independent review. The execution agent directly observed the renewable scene starting paused with eight agents, the map, ecology controls, and telemetry in Unity. Those observations came from the Editor, separate from any video QA.
+- Existing Unity 6000.6.11f1 evidence shows compile success, Console 0 errors and 0 warnings, all 41 EditMode and all 7 scoped PlayMode tests passing, zero failures and skips. R0_Simulation was left open at the verification handoff. Closeout reused the evidence without rerunning tests.
+
+### Controlled renewable resource experiment
+
+Headless Core, seed 42, eight agents, 100 × 100 world, 3,000 ticks per run. Control and shock runs shared the R4 default tuning (three food sites at 24 units and +1 per four eligible ticks, three fuel sites at 16 units and +1 per nine). Food renewal was suspended at all three sites before tick 1,001 and restored before tick 2,001 in the shock run. The R3 finite reference started at 40 units per site. All runs recorded zero food and fuel conservation error at every tick and zero debug injections.
+
+| Run | Ticks | End stock F/W | Renewal F/W | Harvest F/W | Consumption F/W | Trades success/refused | Hunger ≥ 0.8 agent-ticks |
+| --- | --- | --- | --- | --- | --- | --- | ---: |
+| Both renewable runs | 1–1,000 | 72/48 | 139/43 | 139/43 | 105/5 | 17/48 | 0 |
+| Control | 1,001–2,000 | 72/48 | 100/0 | 100/0 | 100/0 | 2/23 | 0 |
+| Control | 2,001–3,000 | 72/48 | 103/2 | 103/2 | 100/0 | 0/35 | 0 |
+| Shock | 1,001–2,000 | 0/48 | 0/0 | 72/0 | 95/1 | 2/128 | 66 |
+| Shock | 2,001–2,500 | 72/48 | 141/8 | 69/8 | 55/4 | 2/88 | 18 |
+| Shock | 2,501–3,000 | 72/48 | 59/2 | 59/2 | 48/1 | 1/15 | 0 |
+| R3 finite | 1–1,000 | 8/77 | 0/0 | 112/43 | 101/8 | 16/136 | 153 |
+| R3 finite | 1,001–2,000 | 0/46 | 0/0 | 8/31 | 19/52 | 1/69 | 5,534 |
+| R3 finite | 2,001–3,000 | 0/25 | 0/0 | 0/21 | 0/33 | 0/0 | 8,000 |
+
+F/W is food/fuel. During ticks 1,501–2,000, shock-run agent A1 spent 121 ticks exploring. Following restoration, A1 gathered and ate in each of the final two 500-tick windows. Results characterize a single seed, population, tuning, and horizon. The finite reference starts with different capacities. The paired comparison measures food renewal suspension and restoration. Long-run sustainability, other interventions, multi-seed generalization, and R4 scaling remain unmeasured. R5 Scalability & Performance is proposed.

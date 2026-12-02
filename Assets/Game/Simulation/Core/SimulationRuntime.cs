@@ -44,6 +44,14 @@ namespace Game.Simulation.Core
 
         public bool RemoveDanger(int dangerId) => world.RemoveDanger(dangerId);
 
+        public bool SetRenewalSuspended(ResourceKind kind, int id, bool suspended) =>
+            world.SetRenewalSuspended(kind, id, suspended);
+
+        public bool SetSourceDisabled(ResourceKind kind, int id, bool disabled) =>
+            world.SetSourceDisabled(kind, id, disabled);
+
+        public bool DepleteSource(ResourceKind kind, int id) => world.DepleteSource(kind, id);
+
         public void Run() => IsRunning = true;
 
         public void Pause() => IsRunning = false;

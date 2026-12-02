@@ -111,7 +111,7 @@ namespace Game.Simulation.Editor
 
             private void BuildHeader(RectTransform parent, SimulationViewer.Bindings ui)
             {
-                Text(Top(parent, "Title", 0, 36), "World Simulation — R3 Resource Circulation", 28, Ink, FontStyles.Bold);
+                Text(Top(parent, "Title", 0, 36), "World Simulation — R4 Renewable Resources", 28, Ink, FontStyles.Bold);
                 Text(Top(parent, "Subtitle", 36, 18), "10 logical ticks/s · Autonomous production, inventory, voluntary barter & risk-aware cognition", 14, Muted);
 
                 var state = Place(parent, "Playback Status", Vector2.one, Vector2.one,
@@ -143,8 +143,16 @@ namespace Game.Simulation.Editor
                 Text(Top(map, "Map Title", 10, 28, 16), "World map", 22, Ink, FontStyles.Bold);
                 Text(Top(map, "Map Help", 38, 18, 16),
                     "Click an agent to inspect perception range, memory ghosts (+), needs, and decision scores.", 14, Muted);
+                var ecologyControls = Top(map, "Ecology Controls", 60, 28, 14);
+                ui.Scenario = MakeButton(Cell(ecologyControls, 0, 5, "Scenario Button"), "Switch Scenario", out _);
+                ui.SelectSite = MakeButton(Cell(ecologyControls, 1, 5, "Select Site Button"), "Next Site", out _);
+                ui.SuspendRenewal = MakeButton(Cell(ecologyControls, 2, 5, "Renewal Button"), "Toggle Renewal", out _);
+                ui.Access = MakeButton(Cell(ecologyControls, 3, 5, "Access Button"), "Toggle Access", out _);
+                ui.DepleteSite = MakeButton(Cell(ecologyControls, 4, 5, "Deplete Site Button"), "Deplete Site", out _);
+                ui.Ecology = Text(Top(map, "Ecology", 94, 68, 14), "", 13, Ink);
+                ui.Ecology.alignment = TextAlignmentOptions.TopLeft;
                 var plot = Place(map, "Agent Plot", Vector2.zero, Vector2.one,
-                    new Vector2(7, 46), new Vector2(-7, -62));
+                    new Vector2(7, 46), new Vector2(-7, -166));
                 ui.Plot = plot.gameObject.AddComponent<AgentPlot>();
 
                 ui.Dimensions = Text(Place(map, "Bounds", Vector2.zero, Vector2.right,

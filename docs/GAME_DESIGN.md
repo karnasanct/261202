@@ -21,3 +21,7 @@ Social interaction, resource circulation/economy, long-term goals, full emotions
 ## R3 research scenario
 
 Agents gather finite food and fuel, consume owned goods, and may voluntarily exchange them based on local knowledge and individual needs. Advertised quantities are fixed at 1:1 for this prototype. Source depletion can cause scarcity. Debug replenishment is logged separately. No currency is used.
+
+## R4 renewable research scenario
+
+The renewable viewer defaults to seed 42 and eight agents in a 100 × 100 world. Three food sites start at 24 units each and renew one unit per four eligible ticks. Three fuel sites start at 16 units each and renew one unit per nine eligible ticks. Population does not scale supply. The viewer can switch to the R3 finite reference, cycle sites, suspend or restore renewal and access, and deplete stock. It reports stock, capacity, natural and debug flows, recent tick-window activity, unmet hunger, and mean fatigue. Reset restores initial stocks and intervention state. Agents retain local perception, independent decisions, risk-aware behavior, and voluntary barter.

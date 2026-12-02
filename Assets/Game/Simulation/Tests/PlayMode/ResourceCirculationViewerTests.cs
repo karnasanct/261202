@@ -78,6 +78,30 @@ namespace Game.Simulation.Tests.PlayMode
             LogAssert.NoUnexpectedReceived();
         }
 
+        [UnityTest]
+        public IEnumerator ViewerControlsRenewalAccessAndScenario()
+        {
+            var viewer = Object.FindAnyObjectByType<SimulationViewer>();
+            Click("Renewal Button");
+            Click("Deplete Site Button");
+            for (int i = 0; i < 5; i++) Click("Step Button");
+            Assert.That(viewer.Snapshot.FoodSources[0].Quantity, Is.Zero);
+            Assert.That(Find<TMP_Text>("Ecology").text, Does.Contain("suspended"));
+
+            Click("Access Button");
+            Click("Renewal Button");
+            Assert.That(Find<TMP_Text>("Ecology").text, Does.Contain("disabled"));
+            Click("Access Button");
+            for (int i = 0; i < 4; i++) Click("Step Button");
+            Assert.That(viewer.Snapshot.FoodSources[0].Quantity, Is.EqualTo(1));
+            Assert.That(Find<TMP_Text>("Ecology").text, Does.Contain("Since reset: renewal"));
+            Click("Scenario Button");
+            Assert.That(viewer.Snapshot.Tick, Is.Zero);
+            Assert.That(viewer.Snapshot.SourceOperations, Is.Empty);
+            Assert.That(Find<TMP_Text>("Ecology").text, Does.Contain("Finite reference"));
+            yield return null;
+        }
+
         private static void Click(string name) => Find<Button>(name).onClick.Invoke();
 
         private static T Find<T>(string name, string parentName = null) where T : Component
