@@ -16,6 +16,7 @@ namespace Game.Simulation.Editor
         public const string ScenePath = "Assets/Game/Simulation/Scenes/R6_World.unity";
         public const string PlayableScenePath = "Assets/Game/Simulation/Scenes/R7_World.unity";
         public const string PersistentScenePath = "Assets/Game/Simulation/Scenes/R8_World.unity";
+        public const string SocialScenePath = "Assets/Game/Simulation/Scenes/R9_World.unity";
         private const string Scenes = "Assets/Game/Simulation/Scenes";
         private const string Materials = Scenes + "/R6Materials";
         private const string FontPath = "Assets/Game/Simulation/Unity/UI/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
@@ -49,9 +50,19 @@ namespace Game.Simulation.Editor
 
         public static void BuildPersistent() => BuildWorld(true, persistent: true);
 
-        private static void BuildWorld(bool playable, bool persistent = false)
+        [MenuItem("Game/Simulation/Rebuild R9 World")]
+        private static void RebuildSocialFromMenu()
         {
-            string scenePath = persistent ? PersistentScenePath : playable ? PlayableScenePath : ScenePath;
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                BuildSocial();
+        }
+
+        public static void BuildSocial() => BuildWorld(true, persistent: true, social: true);
+
+        private static void BuildWorld(bool playable, bool persistent = false, bool social = false)
+        {
+            string scenePath = social ? SocialScenePath : persistent ? PersistentScenePath :
+                playable ? PlayableScenePath : ScenePath;
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath);
             if (font == null || font.material == null)
                 throw new InvalidOperationException("The R6 TMP font is missing.");
@@ -89,7 +100,7 @@ namespace Game.Simulation.Editor
 
             var world = new GameObject(playable ? "R7 Renewable World" : "R6 Renewable World").AddComponent<R6World>();
             if (persistent)
-                world.name = "R8 World Presentation";
+                world.name = social ? "R9 World Presentation" : "R8 World Presentation";
             var player = playable ? new GameObject("Player", typeof(R7Player))
                 : new GameObject("Research Observer", typeof(CharacterController), typeof(R6Observer));
             player.transform.SetPositionAndRotation(new Vector3(17, 0.055f, 16), Quaternion.Euler(0, 35, 0));
@@ -147,9 +158,13 @@ namespace Game.Simulation.Editor
                 if (persistent)
                 {
                     var host = new GameObject("Independent Simulation Host").AddComponent<R8Host>();
+                    if (social)
+                        host.EnableSocialScenario();
                     world.BindHost(host);
                     participant.BindLifecycle(host);
                     controls.text += "\nL  leave     K  return     F5 / F9  admin save / load";
+                    if (social)
+                        controls.text += "\nR9: B / V  ask / offer food     H / J  accept / decline help";
                 }
             }
 

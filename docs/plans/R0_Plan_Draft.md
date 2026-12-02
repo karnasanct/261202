@@ -10,4 +10,4 @@
 
 **SCRAPPED** — Fixed quarter-view premise and automatic carryover of the historical P1 demo.
 
-R2 through R8 are approved. R9 — Social Cognition & Relationships is next. See the [current roadmap](../ROADMAP.md).
+R2 through R9 are approved for progression. The R0–R9 Independent Architecture Audit is next. See the [current roadmap](../ROADMAP.md).

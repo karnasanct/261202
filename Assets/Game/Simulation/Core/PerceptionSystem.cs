@@ -284,14 +284,23 @@ namespace Game.Simulation.Core
             IReadOnlyList<FuelSourceState> visibleFuel,
             IReadOnlyList<RestLocationState> visibleRest,
             IReadOnlyList<DangerSourceState> visibleDanger,
-            IReadOnlyList<PeerObservation> visiblePeers)
+            IReadOnlyList<PeerObservation> visiblePeers,
+            IReadOnlyDictionary<int, SocialRelationship> relationships = null,
+            int walkingTicksPerSecond = 0)
         {
             VisibleFood = visibleFood;
             VisibleFuel = visibleFuel;
             VisibleRest = visibleRest;
             VisibleDanger = visibleDanger;
             VisiblePeers = visiblePeers;
+            Relationships = relationships;
+            WalkingTicksPerSecond = walkingTicksPerSecond;
         }
+
+        private IReadOnlyDictionary<int, SocialRelationship> Relationships { get; }
+        internal int WalkingTicksPerSecond { get; }
+        internal double PartnerPreference(int id) =>
+            Relationships != null && Relationships.TryGetValue(id, out var relationship) ? relationship.Preference : 0;
 
         public IReadOnlyList<FoodSourceState> VisibleFood { get; }
         public IReadOnlyList<FuelSourceState> VisibleFuel { get; }

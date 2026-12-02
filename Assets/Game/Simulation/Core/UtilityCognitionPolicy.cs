@@ -27,6 +27,20 @@ namespace Game.Simulation.Core
         private const double CommitmentBonus = 0.12d;
         private const double FleeCommitmentBonus = 0.22d;
         private const double ScoreEpsilon = 1e-9d;
+        private const double WalkingUnitsPerSecond = 2.5d;
+
+        internal static double WalkingStep(AgentWeights weights, AgentActionType action, int ticksPerSecond)
+        {
+            double pace = 0.85d + 0.30d * weights.Curiosity;
+            double effort = action switch
+            {
+                AgentActionType.Explore => 0.9d,
+                AgentActionType.ApproachPeer => 1.2d,
+                AgentActionType.Flee => 1.65d,
+                _ => 1d
+            };
+            return WalkingUnitsPerSecond * pace * effort / ticksPerSecond;
+        }
 
         public double MoveSpeedPerTick { get; }
         public double InteractionRange { get; }
@@ -116,6 +130,12 @@ namespace Game.Simulation.Core
             long winningOfferId = 0;
 
             var prevAction = self.Decision.Action;
+            int walkingTicks = observation.WalkingTicksPerSecond;
+            double Pace(AgentActionType action) => walkingTicks > 0
+                ? WalkingStep(self.Weights, action, walkingTicks)
+                : MoveSpeedPerTick;
+            double seekStep = Pace(AgentActionType.SeekFood);
+            double exploreStep = Pace(AgentActionType.Explore);
             var prevTargetId = self.Decision.TargetEntityId;
             int prevCommit = self.Decision.CommitmentTicksRemaining;
 
@@ -283,7 +303,7 @@ namespace Game.Simulation.Core
 
                 double distFactor = 1.0d / (1.0d + dist / 45.0d);
                 double dangerPenalty = EvaluateMovementDangerPenalty(
-                    self.Position, entry.LastSeenPosition, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
+                    self.Position, entry.LastSeenPosition, seekStep, bounds, self.Weights, observation, memory);
 
                 double score;
                 if (!EnableResourceCirculation)
@@ -384,7 +404,7 @@ namespace Game.Simulation.Core
 
                     double distFactor = 1.0d / (1.0d + dist / 45.0d);
                     double dangerPenalty = EvaluateMovementDangerPenalty(
-                        self.Position, entry.LastSeenPosition, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
+                        self.Position, entry.LastSeenPosition, seekStep, bounds, self.Weights, observation, memory);
                     double fuelNeedDrive = Math.Max(self.Needs.Fatigue * self.Weights.FatigueWeight * 0.90d,
                         (self.Inventory.Fuel == 0 ? 0.58d : 0.30d) * self.Skills.FuelGatherEfficiency);
                     double score = fuelNeedDrive * entry.Confidence * (0.52d + 0.52d * distFactor) - dangerPenalty;
@@ -459,7 +479,7 @@ namespace Game.Simulation.Core
                 double dist = PerceptionSystem.Distance(self.Position, entry.LastSeenPosition);
                 double distFactor = 1.0d / (1.0d + dist / 45.0d);
                 double dangerPenalty = EvaluateMovementDangerPenalty(
-                    self.Position, entry.LastSeenPosition, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
+                    self.Position, entry.LastSeenPosition, seekStep, bounds, self.Weights, observation, memory);
                 double fuelBoost = EnableResourceCirculation && self.Inventory.Fuel >= 1 ? 0.14d : 0d;
                 double score = self.Needs.Fatigue * self.Weights.FatigueWeight * entry.Confidence * (0.60d + 0.55d * distFactor) + fuelBoost - dangerPenalty;
 
@@ -527,7 +547,7 @@ namespace Game.Simulation.Core
                     if (distSq <= barterRangeSq)
                     {
                         double dangerPenalty = EvaluateLocalDangerPenalty(peer.Position, self.Weights, observation, memory);
-                        double score = netGain * 1.65d + 0.35d - dangerPenalty;
+                        double score = netGain * 1.65d + 0.35d - dangerPenalty + observation.PartnerPreference(peer.PeerId);
                         if (score > bestTradeScore || (Math.Abs(score - bestTradeScore) <= ScoreEpsilon && peer.PeerId < bestTradePeerId))
                         {
                             bestTradeScore = score;
@@ -541,8 +561,9 @@ namespace Game.Simulation.Core
                         double dist = Math.Sqrt(distSq);
                         double distFactor = 1.0d / (1.0d + dist / 24.0d);
                         double dangerPenalty = EvaluateMovementDangerPenalty(
-                            self.Position, peer.Position, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
-                        double score = (netGain * 1.35d + 0.25d) * distFactor - dangerPenalty;
+                            self.Position, peer.Position, Pace(AgentActionType.ApproachPeer), bounds, self.Weights, observation, memory);
+                        double score = (netGain * 1.35d + 0.25d) * distFactor - dangerPenalty +
+                            observation.PartnerPreference(peer.PeerId) * distFactor;
                         if (score > bestApproachScore || (Math.Abs(score - bestApproachScore) <= ScoreEpsilon && peer.PeerId < bestApproachPeerId))
                         {
                             bestApproachScore = score;
@@ -589,7 +610,7 @@ namespace Game.Simulation.Core
             WorldPosition exploreTarget;
             if (hasExploreTarget &&
                 PerceptionSystem.DistanceSquared(self.Position, currentExploreTarget) > 9.0d &&
-                EvaluateMovementDangerPenalty(self.Position, currentExploreTarget, MoveSpeedPerTick, bounds,
+                EvaluateMovementDangerPenalty(self.Position, currentExploreTarget, exploreStep, bounds,
                     self.Weights, observation, memory) < 0.25d)
             {
                 exploreTarget = currentExploreTarget;
@@ -597,12 +618,12 @@ namespace Game.Simulation.Core
             else
             {
                 exploreTarget = PickRiskAwareExploreWaypoint(
-                    self.Position, MoveSpeedPerTick, bounds, worldSeed, self.Id, nextTick,
+                    self.Position, exploreStep, bounds, worldSeed, self.Id, nextTick,
                     self.Weights, observation, memory);
             }
 
             double exploreDangerPenalty = EvaluateMovementDangerPenalty(
-                self.Position, exploreTarget, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
+                self.Position, exploreTarget, exploreStep, bounds, self.Weights, observation, memory);
             double exploreScore = Math.Max(0d, exploreBase - exploreDangerPenalty) +
                                   (exploreCommitted ? CommitmentBonus * 0.6d : 0d);
             var exploreReason = unknownNeedDrive > curiosityDrive
@@ -632,11 +653,11 @@ namespace Game.Simulation.Core
                 case AgentActionType.SeekRest:
                 case AgentActionType.ApproachPeer:
                 case AgentActionType.Flee:
-                    desiredPosition = StepToward(self.Position, winningTargetPos, MoveSpeedPerTick, bounds);
+                    desiredPosition = StepToward(self.Position, winningTargetPos, Pace(winner.Action), bounds);
                     break;
 
                 case AgentActionType.Explore:
-                    desiredPosition = StepToward(self.Position, exploreTarget, MoveSpeedPerTick, bounds);
+                    desiredPosition = StepToward(self.Position, exploreTarget, exploreStep, bounds);
                     nextHasExploreTarget = true;
                     nextExploreTarget = exploreTarget;
                     break;

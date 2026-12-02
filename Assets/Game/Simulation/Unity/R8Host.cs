@@ -9,17 +9,21 @@ namespace Game.Simulation.Unity
     [DefaultExecutionOrder(-70)]
     public sealed class R8Host : MonoBehaviour
     {
+        [SerializeField] private bool social;
         private readonly Stopwatch clock = new Stopwatch();
         private TimeSpan previous;
 
         public SimulationWorld World { get; private set; }
         public SimulationRuntime Runtime { get; private set; }
         public string Feedback { get; private set; } = "";
-        public string SavePath => Path.Combine(Application.persistentDataPath, "R8", "world.slot");
+        public string SavePath => Path.Combine(Application.persistentDataPath, social ? "R9" : "R8", "world.slot");
+        public bool Social => social;
+
+        public void EnableSocialScenario() => social = true;
 
         private void Awake()
         {
-            Attach(SimulationWorld.CreatePlayable());
+            Attach(social ? SimulationWorld.CreateSocial() : SimulationWorld.CreatePlayable());
             clock.Start();
         }
 
@@ -40,6 +44,7 @@ namespace Game.Simulation.Unity
 
         public bool Save() => SaveTo(SavePath);
         public bool Load() => LoadFrom(SavePath);
+        public bool ImportR8() => social && LoadFrom(Path.Combine(Application.persistentDataPath, "R8", "world.slot"));
 
         public bool SaveTo(string path)
         {
@@ -89,6 +94,10 @@ namespace Game.Simulation.Unity
             try
             {
                 var restored = ReadSlot(path);
+                if (social)
+                    restored.EnableSocialForLegacySave();
+                else if (restored.SocialEnabled)
+                    throw new InvalidDataException("Use the R9 host for social saves.");
                 Attach(restored);
                 Feedback = $"Admin load restored tick {World.Tick}.";
                 return true;

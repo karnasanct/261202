@@ -228,3 +228,11 @@ Unity 6000.6.11f1 compiled successfully. Existing automated results were 55/55 E
 Director Live QA confirmed departure, reentry, save, and restore. Existing Unity 6000.6.11f1 verification recorded successful compilation, Console 0/0, 63/63 EditMode and 13/13 scoped PlayMode passes. The 3,852 no-player checkpoints matched the existing reference SHA-256.
 
 Seed 42, ticks 21–121: traveler 9 retained position (28, 27), hunger 0.5445, fatigue 0.4252, food 1, and fuel 1. NPC cumulative food harvest rose from 26 to 52 and trades from 2 to 12. Return preserved identity and conservation. Four present/absent save cases across seeds 42, -17, and 415 restored tick 32 and matched uninterrupted state through tick 97. PlayMode covered file replacement, backup, invalid load, and detached presentation. The controlled restoration reconstructed world instances. Physical process restart was not run. Closeout reused previous test results.
+
+## 2026-12-03 — R9 closeout
+
+The Director approved progression after the NPC movement correction. Existing Unity 6000.6.11f1 verification recorded successful compilation, Console 0 errors and 0 warnings, 72/72 EditMode and 14/14 scoped PlayMode passes. All 3,852 no-player legacy checkpoints matched SHA-256 FA98FB6687245A711601C4187F15B3FD6F8B67245F900D1C4C18A5D9CBC43BA9. Closeout reused those results.
+
+In the controlled seed-42 comparison, matched tick-1 offers selected NPC 3 with neutral influence and NPC 4 with learned history. Across ticks 0–2, a learned NPC requested and received one food while the neutral control made no request. Tests also recorded voluntary refusal, danger interruption, conservation, preservation through traveler absence, exact continuation for 50 ticks after restore, and neutral import from R8 version 1 into the separate R9 slot.
+
+In matched 1,000-tick R9 runs at 1x, moving NPCs averaged 16.00 world units per simulated second before the correction. Afterward, ordinary movement averaged 2.32–2.47, peer approach 2.95, and flight 3.89. Player movement stayed 6.50. The authoritative speed change intentionally changed R9 timing and outcomes in this seed. Food harvested changed from 139 to 102, fuel from 44 to 68, and completed trades from 18 to 33. Both runs conserved resources. Legacy trace equivalence applies to the earlier no-player scenarios.

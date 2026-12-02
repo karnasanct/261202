@@ -47,3 +47,9 @@ R7 adds one human controller alongside eight autonomous NPCs. Core maps tick inp
 ## R8 persistence and session boundary
 
 R8Host advances SimulationRuntime independently of the traveler and presentation. Core owns completed-tick state and the versioned binary codec. The Unity host publishes one local slot using a flushed temporary file and retains a previous valid slot on replacement. Restore validates a new world before swapping. Detached traveler goods still count in the ledger. No wall-clock catch-up occurs while the host is closed.
+
+## R9 social cognition and locomotion
+
+R9 opts into sparse directed relationship records and local help offers. Personal interaction evidence is bounded to six entries per relationship. Summary scores saturate and do not decay with time. Pending offers, cooldowns, and deduplication state persist in the version 3 R9 slot. R8 version 1 saves import with neutral relationships and the original file stays intact. The research view exposes directed state while the traveler is absent.
+
+The Core applies R9 walking pace to NPC intent, risk lookahead, and authoritative movement limits. Individual curiosity scales pace, and exploration, peer approach, and flight use distinct multipliers. The host stays at 10 ticks per simulated second at 1x. Unity retains its 0.6 scene-unit projection and interpolation. Earlier scenarios retain their movement rules.

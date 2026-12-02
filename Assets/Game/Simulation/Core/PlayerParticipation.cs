@@ -152,6 +152,8 @@ namespace Game.Simulation.Core
                     }
                     if (input.Kind == PlayerCommand.Refuse)
                     {
+                        if (SocialEnabled)
+                            ObservePair(offer.ProposerId, HumanPlayerId, tick, offer.OfferId, SocialExperience.Declined);
                         RecordPlayer(tick, input, "You declined the offer.");
                         return idle;
                     }

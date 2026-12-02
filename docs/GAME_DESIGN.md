@@ -33,3 +33,7 @@ The traveler starts with one food and one fuel. Gathering, eating, and resting t
 ## R8 traveler lifecycle
 
 Normal departure requires a stopped traveler with no active or queued action. Departure withdraws active offers and freezes the traveler outside local perception and physical interaction. NPC memories follow normal expiry and observation. Return restores the same identity, position, needs, and inventory. The research save slot and observation view are prototype controls.
+
+## R9 social research prototype
+
+Individual NPCs learn from personally experienced exchanges and assistance. Two participants may interpret the same outcome differently. Ordinary refusal does not reduce trust. Relationships influence partner choice and help decisions. Food assistance requires local range, voluntary consent, stock, and capacity. NPC needs and danger can interrupt cooperation. Normal gameplay exposes communicated terms and outcomes. Directed scores are visible in the absent-traveler research view.

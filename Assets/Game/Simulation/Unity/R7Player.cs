@@ -26,6 +26,9 @@ namespace Game.Simulation.Unity
         private bool observing;
         private Quaternion travelRotation;
         private string lifecycleFeedback = "";
+        private int ownerIndex;
+        private int peerIndex = 1;
+        private HelpOffer shownHelp;
 
         public AgentState State => world.Player;
         public bool InventoryOpen => inventoryOpen;
@@ -71,6 +74,8 @@ namespace Game.Simulation.Unity
                     $"Hunger {state.Needs.Hunger:P0}   Fatigue {state.Needs.Fatigue:P0}\n" +
                     $"Pack: food {state.Inventory.Food}, fuel {state.Inventory.Fuel}\n" +
                     (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback);
+                if (host.Social)
+                    ShowSocialResearch(snapshot);
                 return;
             }
             if (observing)
@@ -91,6 +96,8 @@ namespace Game.Simulation.Unity
                     ? $"Working... {world.PlayerActionTicksRemaining / (float)world.TicksPerSecond:F1}s remaining"
                     : world.PlayerFeedback) +
                 (host != null ? "\n" + (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback) : "");
+            if (host != null && host.Social && world.SocialFeedback.Length > 0)
+                status.text += "\n" + world.SocialFeedback;
             UpdateContext();
         }
 
@@ -119,10 +126,21 @@ namespace Game.Simulation.Unity
                     lifecycleFeedback = "";
                     return;
                 }
+                else if (host.Social && keyboard.f10Key.wasPressedThisFrame)
+                {
+                    host.ImportR8();
+                    lifecycleFeedback = "";
+                    return;
+                }
                 if (!world.IsTravelerPresent)
                 {
                     if (keyboard.kKey.wasPressedThisFrame)
                         world.TryReturn(out lifecycleFeedback);
+                    if (host.Social)
+                    {
+                        if (keyboard.leftArrowKey.wasPressedThisFrame) ownerIndex++;
+                        if (keyboard.rightArrowKey.wasPressedThisFrame) peerIndex++;
+                    }
                     return;
                 }
                 if (keyboard.lKey.wasPressedThisFrame)
@@ -189,6 +207,15 @@ namespace Game.Simulation.Unity
                         world.QueuePlayerCommand(PlayerCommand.Accept, target.Id, shownOffer.OfferId);
                     else if (shownOffer.IsValid && keyboard.nKey.wasPressedThisFrame)
                         world.QueuePlayerCommand(PlayerCommand.Refuse, target.Id, shownOffer.OfferId);
+                    else if (host != null && host.Social)
+                    {
+                        if (keyboard.bKey.wasPressedThisFrame) world.CommunicateHelp(HelpKind.RequestFood, target.Id);
+                        else if (keyboard.vKey.wasPressedThisFrame) world.CommunicateHelp(HelpKind.OfferFood, target.Id);
+                        else if (shownHelp.Id > 0 && keyboard.hKey.wasPressedThisFrame)
+                            world.ReplyToHelp(target.Id, shownHelp.Id, true);
+                        else if (shownHelp.Id > 0 && keyboard.jKey.wasPressedThisFrame)
+                            world.ReplyToHelp(target.Id, shownHelp.Id, false);
+                    }
                 }
             }
         }
@@ -224,6 +251,7 @@ namespace Game.Simulation.Unity
 
             target = view.AimAt(viewCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f)));
             shownOffer = target.Kind == WorldEntityKind.Peer ? world.GetNearbyOffer(target.Id) : TradeOffer.None;
+            shownHelp = target.Kind == WorldEntityKind.Peer ? world.GetIncomingHelp(target.Id) : default;
             context.text = target.Kind switch
             {
                 WorldEntityKind.Food => $"FOOD SITE {target.Id}\nE  Gather food",
@@ -236,6 +264,32 @@ namespace Game.Simulation.Unity
                         : "\nNo current offer"),
                 _ => "Approach and aim at a site or NPC."
             };
+            if (target.Kind == WorldEntityKind.Peer && host != null && host.Social)
+                context.text += "\nB  Ask for food   V  Offer food" + (shownHelp.Id > 0
+                    ? shownHelp.Kind == HelpKind.RequestFood
+                        ? "\nNPC asks for 1 food   H / J"
+                        : "\nNPC offers 1 food   H / J"
+                    : "");
+        }
+
+        private void ShowSocialResearch(WorldSnapshot snapshot)
+        {
+            status.text += $"\nDirected ties {world.DirectedRelationshipCount}   F10 admin import R8";
+            if (snapshot.Agents.Count == 0)
+                return;
+            var owner = snapshot.Agents[ownerIndex % snapshot.Agents.Count];
+            int peer = peerIndex % (snapshot.Agents.Count + 1);
+            int peerId = peer == snapshot.Agents.Count ? State.Id : snapshot.Agents[peer].Id;
+            var opinion = world.GetRelationship(owner.Id, peerId);
+            context.text += $"\nResearch: {owner.Id:00} to {peerId:00}   Left / Right";
+            if (opinion == null)
+                context.text += "\nNeutral / no evidence";
+            else
+            {
+                var latest = opinion.RecentEvidence.Last();
+                context.text += $"\nFamiliarity {opinion.Familiarity} Trust {opinion.Trust} Affinity {opinion.Affinity}" +
+                    $"\n{latest.Outcome} at tick {latest.Tick}   Choice: {owner.Decision.Reason}";
+            }
         }
 
         private void OnDisable() => SetCursor(false);

@@ -858,7 +858,9 @@ namespace Game.Simulation.Core
                     observationBuffer.VisibleFuel,
                     observationBuffer.VisibleRest,
                     observationBuffer.VisibleDanger,
-                    observationBuffer.VisiblePeers);
+                    observationBuffer.VisiblePeers,
+                    GetLocalRelationships(agent.Id),
+                    SocialEnabled ? TicksPerSecond : 0);
 
                 if (HumanPlayerId != 0 && agent.Id != intendedPeer)
                     HideAddressedPlayerOffer();
@@ -874,6 +876,8 @@ namespace Game.Simulation.Core
                     nextTick,
                     hasExploreTarget[i],
                     exploreTargets[i]);
+                if (SocialEnabled)
+                    SuggestHelpRequest(observedSelf, intentScratch[i], nextTick);
             }
 
             // Phase 3: Authoritative validation, conflict resolution, consumption, atomic barter, and publish.
@@ -1074,6 +1078,8 @@ namespace Game.Simulation.Core
             if (resourceCirculationEnabled)
             {
                 ResolveVoluntaryBarter(count, nextTick, nextNeedsArray);
+                if (SocialEnabled)
+                    ResolveHelp(nextTick, nextNeedsArray);
             }
 
             // 3E. Build final AgentState array and publish atomically.
@@ -1083,8 +1089,10 @@ namespace Game.Simulation.Core
                 var agent = agents[i];
                 var intent = intentScratch[i];
 
-                WorldPosition nextPos = ClampMovement(agent.Position, intent.DesiredPosition,
-                    AuthoritativeMaxMoveSpeedPerTick, bounds);
+                double movementLimit = SocialEnabled && agent.Id != HumanPlayerId
+                    ? UtilityCognitionPolicy.WalkingStep(agent.Weights, intent.Action, TicksPerSecond)
+                    : AuthoritativeMaxMoveSpeedPerTick;
+                WorldPosition nextPos = ClampMovement(agent.Position, intent.DesiredPosition, movementLimit, bounds);
 
                 hasExploreTarget[i] = intent.HasExploreTarget;
                 exploreTargets[i] = intent.ExploreTarget;
@@ -1291,6 +1299,8 @@ namespace Game.Simulation.Core
 
         private void RecordTrade(TradeRecord record)
         {
+            if (SocialEnabled)
+                ObserveSocialTrade(record);
             if (HumanPlayerId != 0)
                 RecordPlayerTrade(record);
             if (record.Accepted) completedTrades++;
@@ -1311,6 +1321,7 @@ namespace Game.Simulation.Core
 
         private void InitializeWorldState()
         {
+            ResetSocialState();
             uint randomState = unchecked((uint)Seed);
             agents = new AgentState[PopulationAtReset];
             memories = new AgentMemory[PopulationAtReset];

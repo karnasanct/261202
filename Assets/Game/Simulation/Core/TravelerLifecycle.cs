@@ -41,6 +41,8 @@ namespace Game.Simulation.Core
             intendedPeer = 0;
             previousMovement = default;
             withdrawOffer = completingAction = false;
+            if (SocialEnabled)
+                CancelTravelerHelp();
             playerFeedback = feedback = "Traveler departed. Host continues.";
             return true;
         }
