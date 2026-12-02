@@ -91,7 +91,11 @@ namespace Game.Simulation.Unity
         private bool hasRun;
         private int lastReportedCompletedTrades;
 
-        public WorldSnapshot Snapshot { get; private set; }
+        private WorldSnapshot presentationSnapshot;
+        private WorldSnapshot fullSnapshot;
+
+        // External consumers can still inspect every agent's captured memory.
+        public WorldSnapshot Snapshot => runtime == null ? null : (fullSnapshot ??= runtime.GetSnapshot());
         public int? SelectedAgentId { get; private set; }
         public bool IsRunning => runtime.IsRunning;
         public int Speed => runtime.Speed;
@@ -213,15 +217,15 @@ namespace Game.Simulation.Unity
 
         private void MovePrimaryFood()
         {
-            if (Snapshot.FoodSources.Count == 0)
+            if (presentationSnapshot.FoodSources.Count == 0)
             {
                 AddEvent("No food source to move");
                 return;
             }
 
-            var target = Snapshot.FoodSources[0];
-            double nextX = Math.Clamp(Snapshot.Width - target.Position.X, 8d, Math.Max(8d, Snapshot.Width - 8d));
-            double nextY = Math.Clamp(Snapshot.Height - target.Position.Y, 8d, Math.Max(8d, Snapshot.Height - 8d));
+            var target = presentationSnapshot.FoodSources[0];
+            double nextX = Math.Clamp(presentationSnapshot.Width - target.Position.X, 8d, Math.Max(8d, presentationSnapshot.Width - 8d));
+            double nextY = Math.Clamp(presentationSnapshot.Height - target.Position.Y, 8d, Math.Max(8d, presentationSnapshot.Height - 8d));
             var dest = new WorldPosition(nextX, nextY);
             if (runtime.MoveFoodSource(target.Id, dest))
             {
@@ -232,13 +236,13 @@ namespace Game.Simulation.Unity
 
         private void RemovePrimaryFood()
         {
-            if (Snapshot.FoodSources.Count == 0)
+            if (presentationSnapshot.FoodSources.Count == 0)
             {
                 AddEvent("No food source to remove");
                 return;
             }
 
-            int id = Snapshot.FoodSources[0].Id;
+            int id = presentationSnapshot.FoodSources[0].Id;
             if (runtime.RemoveFoodSource(id))
             {
                 PublishSnapshot();
@@ -248,11 +252,11 @@ namespace Game.Simulation.Unity
 
         private void DepletePrimaryFuel()
         {
-            for (int i = 0; i < Snapshot.FuelSources.Count; i++)
+            for (int i = 0; i < presentationSnapshot.FuelSources.Count; i++)
             {
-                if (!Snapshot.FuelSources[i].IsDepleted)
+                if (!presentationSnapshot.FuelSources[i].IsDepleted)
                 {
-                    int id = Snapshot.FuelSources[i].Id;
+                    int id = presentationSnapshot.FuelSources[i].Id;
                     if (runtime.DepleteFuelSource(id))
                     {
                         PublishSnapshot();
@@ -274,7 +278,7 @@ namespace Game.Simulation.Unity
 
         private void TogglePrimaryDanger()
         {
-            bool exists = Snapshot.DangerSources.Any(d => d.Id == PrimaryDangerId);
+            bool exists = presentationSnapshot.DangerSources.Any(d => d.Id == PrimaryDangerId);
             if (exists)
             {
                 runtime.RemoveDanger(PrimaryDangerId);
@@ -287,15 +291,15 @@ namespace Game.Simulation.Unity
             WorldPosition pos;
             if (SelectedAgentId.HasValue)
             {
-                var agent = Snapshot.Agents[SelectedAgentId.Value - 1];
-                double offsetX = agent.Position.X + 8d <= Snapshot.Width - 4d ? 8d : -8d;
+                var agent = presentationSnapshot.Agents[SelectedAgentId.Value - 1];
+                double offsetX = agent.Position.X + 8d <= presentationSnapshot.Width - 4d ? 8d : -8d;
                 pos = new WorldPosition(
-                    Math.Clamp(agent.Position.X + offsetX, 0d, Snapshot.Width),
-                    Math.Clamp(agent.Position.Y, 0d, Snapshot.Height));
+                    Math.Clamp(agent.Position.X + offsetX, 0d, presentationSnapshot.Width),
+                    Math.Clamp(agent.Position.Y, 0d, presentationSnapshot.Height));
             }
             else
             {
-                pos = new WorldPosition(Snapshot.Width * 0.5d, Snapshot.Height * 0.5d);
+                pos = new WorldPosition(presentationSnapshot.Width * 0.5d, presentationSnapshot.Height * 0.5d);
             }
 
             runtime.AddOrMoveDanger(PrimaryDangerId, pos);
@@ -326,28 +330,28 @@ namespace Game.Simulation.Unity
             ui.Validation.text = string.Empty;
 
             PublishSnapshot();
-            ui.PopulationField.SetTextWithoutNotify(Snapshot.Agents.Count.ToString(DisplayCulture));
-            ui.WidthField.SetTextWithoutNotify(Snapshot.Width.ToString("G", DisplayCulture));
-            ui.HeightField.SetTextWithoutNotify(Snapshot.Height.ToString("G", DisplayCulture));
-            ui.SeedField.SetTextWithoutNotify(Snapshot.Seed.ToString(DisplayCulture));
+            ui.PopulationField.SetTextWithoutNotify(presentationSnapshot.Agents.Count.ToString(DisplayCulture));
+            ui.WidthField.SetTextWithoutNotify(presentationSnapshot.Width.ToString("G", DisplayCulture));
+            ui.HeightField.SetTextWithoutNotify(presentationSnapshot.Height.ToString("G", DisplayCulture));
+            ui.SeedField.SetTextWithoutNotify(presentationSnapshot.Seed.ToString(DisplayCulture));
             ui.Dimensions.text = FormattableString.Invariant(
-                $"X 0 to {Snapshot.Width:G} / Y 0 to {Snapshot.Height:G}");
+                $"X 0 to {presentationSnapshot.Width:G} / Y 0 to {presentationSnapshot.Height:G}");
 
             RefreshControls();
             RefreshTelemetry();
-            AddEvent("World reset / seed " + Snapshot.Seed.ToString(DisplayCulture));
+            AddEvent("World reset / seed " + presentationSnapshot.Seed.ToString(DisplayCulture));
         }
 
         private void ReportNewTrades()
         {
-            int completed = Snapshot.Ledger.CompletedTrades;
+            int completed = presentationSnapshot.Ledger.CompletedTrades;
             if (completed <= lastReportedCompletedTrades)
                 return;
 
             lastReportedCompletedTrades = completed;
-            for (int i = Snapshot.RecentTrades.Count - 1; i >= 0; i--)
+            for (int i = presentationSnapshot.RecentTrades.Count - 1; i >= 0; i--)
             {
-                var t = Snapshot.RecentTrades[i];
+                var t = presentationSnapshot.RecentTrades[i];
                 if (t.Accepted)
                 {
                     AddEvent(FormattableString.Invariant(
@@ -387,23 +391,25 @@ namespace Game.Simulation.Unity
                 return;
 
             SelectedAgentId = id;
+            presentationSnapshot = runtime.GetPresentationSnapshot(id);
             RefreshSelection();
             AddEvent(id.HasValue ? "Selected agent " + id.Value : "Selection cleared");
         }
 
         private void MoveSelection(int direction)
         {
-            int count = Snapshot.Agents.Count;
+            int count = presentationSnapshot.Agents.Count;
             if (count == 0)
                 return;
 
             int index = SelectedAgentId.HasValue ? SelectedAgentId.Value - 1 : direction > 0 ? -1 : 0;
-            SelectAgent(Snapshot.Agents[(index + direction + count) % count].Id);
+            SelectAgent(presentationSnapshot.Agents[(index + direction + count) % count].Id);
         }
 
         private void PublishSnapshot()
         {
-            Snapshot = runtime.GetSnapshot();
+            fullSnapshot = null;
+            presentationSnapshot = runtime.GetPresentationSnapshot(SelectedAgentId);
             RefreshEcology();
             RefreshSelection();
             RefreshWorldTruth();
@@ -416,35 +422,35 @@ namespace Game.Simulation.Unity
 
             double totalFood = 0d;
             double maxFood = 0d;
-            for (int i = 0; i < Snapshot.FoodSources.Count; i++)
+            for (int i = 0; i < presentationSnapshot.FoodSources.Count; i++)
             {
-                totalFood += Snapshot.FoodSources[i].Quantity;
-                maxFood += Snapshot.FoodSources[i].MaxQuantity;
+                totalFood += presentationSnapshot.FoodSources[i].Quantity;
+                maxFood += presentationSnapshot.FoodSources[i].MaxQuantity;
             }
 
             int totalFuel = 0;
             int maxFuel = 0;
-            for (int i = 0; i < Snapshot.FuelSources.Count; i++)
+            for (int i = 0; i < presentationSnapshot.FuelSources.Count; i++)
             {
-                totalFuel += Snapshot.FuelSources[i].Quantity;
-                maxFuel += Snapshot.FuelSources[i].MaxQuantity;
+                totalFuel += presentationSnapshot.FuelSources[i].Quantity;
+                maxFuel += presentationSnapshot.FuelSources[i].MaxQuantity;
             }
 
             int invFood = 0;
             int invFuel = 0;
-            for (int i = 0; i < Snapshot.Agents.Count; i++)
+            for (int i = 0; i < presentationSnapshot.Agents.Count; i++)
             {
-                invFood += Snapshot.Agents[i].Inventory.Food;
-                invFuel += Snapshot.Agents[i].Inventory.Fuel;
+                invFood += presentationSnapshot.Agents[i].Inventory.Food;
+                invFuel += presentationSnapshot.Agents[i].Inventory.Fuel;
             }
 
-            var ledger = Snapshot.Ledger;
+            var ledger = presentationSnapshot.Ledger;
             inspectorBuilder.Clear();
-            inspectorBuilder.Append("World Truth: Food ").Append(Snapshot.FoodSources.Count)
+            inspectorBuilder.Append("World Truth: Food ").Append(presentationSnapshot.FoodSources.Count)
                 .Append(" (").Append(totalFood.ToString("F0", DisplayCulture)).Append('/')
                 .Append(maxFood.ToString("F0", DisplayCulture)).Append(") | Fuel ")
-                .Append(Snapshot.FuelSources.Count).Append(" (").Append(totalFuel).Append('/').Append(maxFuel)
-                .Append(") | D ").Append(Snapshot.DangerSources.Count);
+                .Append(presentationSnapshot.FuelSources.Count).Append(" (").Append(totalFuel).Append('/').Append(maxFuel)
+                .Append(") | D ").Append(presentationSnapshot.DangerSources.Count);
 
             inspectorBuilder.Append("\nInv F:").Append(invFood).Append(" W:").Append(invFuel)
                 .Append(" | Harv F:").Append(ledger.FoodHarvested.ToString("F0", DisplayCulture))
@@ -455,9 +461,9 @@ namespace Game.Simulation.Unity
             inspectorBuilder.Append("\nTrades: ").Append(ledger.CompletedTrades).Append(" OK / ")
                 .Append(ledger.RefusedTrades).Append(" Refused");
 
-            if (Snapshot.RecentTrades.Count > 0)
+            if (presentationSnapshot.RecentTrades.Count > 0)
             {
-                var last = Snapshot.RecentTrades[Snapshot.RecentTrades.Count - 1];
+                var last = presentationSnapshot.RecentTrades[presentationSnapshot.RecentTrades.Count - 1];
                 inspectorBuilder.Append(" | Last: A").Append(last.ProposerId).Append("->A").Append(last.ResponderId)
                     .Append(' ').Append(last.Accepted ? "OK" : last.Reason.ToString());
             }
@@ -467,19 +473,19 @@ namespace Game.Simulation.Unity
 
         private void RefreshSelection()
         {
-            ui.Plot.Present(Snapshot, SelectedAgentId);
-            ui.Previous.interactable = Snapshot.Agents.Count > 0;
-            ui.Next.interactable = Snapshot.Agents.Count > 0;
+            ui.Plot.Present(presentationSnapshot, SelectedAgentId);
+            ui.Previous.interactable = presentationSnapshot.Agents.Count > 0;
+            ui.Next.interactable = presentationSnapshot.Agents.Count > 0;
 
             if (!SelectedAgentId.HasValue)
             {
-                ui.Selection.text = Snapshot.Agents.Count > 0 ? "No agent selected" : "No agents in this world";
+                ui.Selection.text = presentationSnapshot.Agents.Count > 0 ? "No agent selected" : "No agents in this world";
                 if (ui.CognitionDetails != null)
                     ui.CognitionDetails.text = "Select an agent to inspect inventory, needs, values, memory, offers, and scores.";
                 return;
             }
 
-            var agent = Snapshot.Agents[SelectedAgentId.Value - 1];
+            var agent = presentationSnapshot.Agents[SelectedAgentId.Value - 1];
             ui.Selection.text = FormattableString.Invariant(
                 $"Agent {agent.Id:0000}    X {agent.Position.X:F1}   Y {agent.Position.Y:F1}   [{agent.CurrentAction}]");
 
@@ -539,7 +545,7 @@ namespace Game.Simulation.Unity
                 }
             }
 
-            var mems = Snapshot.GetAgentMemory(agent.Id);
+            var mems = presentationSnapshot.GetAgentMemory(agent.Id);
             inspectorBuilder.Append("\nAgent Memory (").Append(mems.Count).Append("): ");
             if (mems.Count == 0)
             {
@@ -577,7 +583,7 @@ namespace Game.Simulation.Unity
             ui.Speed5Label.color = runtime.Speed == 5 ? ActiveColor : IdleColor;
             if (ui.ToggleDangerLabel != null)
             {
-                bool hasDanger = Snapshot != null && Snapshot.DangerSources.Any(d => d.Id == PrimaryDangerId);
+                bool hasDanger = presentationSnapshot != null && presentationSnapshot.DangerSources.Any(d => d.Id == PrimaryDangerId);
                 ui.ToggleDangerLabel.text = hasDanger ? "Remove Danger" : "Place Danger";
             }
         }
@@ -585,22 +591,22 @@ namespace Game.Simulation.Unity
         private void ToggleScenario()
         {
             renewable = !renewable;
-            CreateWorld(Snapshot.Agents.Count, Snapshot.Width, Snapshot.Height, Snapshot.Seed);
+            CreateWorld(presentationSnapshot.Agents.Count, presentationSnapshot.Width, presentationSnapshot.Height, presentationSnapshot.Seed);
         }
 
         private void CycleSite()
         {
-            if (Snapshot.SourceOperations.Count == 0)
+            if (presentationSnapshot.SourceOperations.Count == 0)
                 return;
-            selectedSite = (selectedSite + 1) % Snapshot.SourceOperations.Count;
+            selectedSite = (selectedSite + 1) % presentationSnapshot.SourceOperations.Count;
             RefreshEcology();
         }
 
         private void ChangeSource(int operation)
         {
-            if (Snapshot.SourceOperations.Count == 0)
+            if (presentationSnapshot.SourceOperations.Count == 0)
                 return;
-            var site = Snapshot.SourceOperations[Math.Min(selectedSite, Snapshot.SourceOperations.Count - 1)];
+            var site = presentationSnapshot.SourceOperations[Math.Min(selectedSite, presentationSnapshot.SourceOperations.Count - 1)];
             bool changed;
             string label;
             switch (operation)
@@ -629,7 +635,7 @@ namespace Game.Simulation.Unity
         {
             if (ui.Ecology == null)
                 return;
-            var sites = Snapshot.SourceOperations;
+            var sites = presentationSnapshot.SourceOperations;
             string detail = "Finite reference";
             bool hasSites = sites.Count > 0;
             ui.SelectSite.interactable = hasSites;
@@ -642,39 +648,38 @@ namespace Game.Simulation.Unity
                 double stock, capacity;
                 if (site.Kind == ResourceKind.Food)
                 {
-                    var source = Snapshot.FoodSources.First(item => item.Id == site.Id);
+                    var source = presentationSnapshot.FoodSources.First(item => item.Id == site.Id);
                     stock = source.Quantity;
                     capacity = source.MaxQuantity;
                 }
                 else
                 {
-                    var source = Snapshot.FuelSources.First(item => item.Id == site.Id);
+                    var source = presentationSnapshot.FuelSources.First(item => item.Id == site.Id);
                     stock = source.Quantity;
                     capacity = source.MaxQuantity;
                 }
                 string status = site.Disabled ? "disabled" : site.Suspended ? "renewal suspended" : "active";
                 detail = $"{site.Kind} {site.Id} {stock}/{capacity} | +1/{site.Interval} eligible ticks | {status}";
             }
-            var ledger = Snapshot.Ledger;
-            int unmet = Snapshot.Agents.Count(agent => agent.Needs.Hunger >= 0.8);
-            double fatigue = Snapshot.Agents.Count == 0 ? 0 : Snapshot.Agents.Average(agent => agent.Needs.Fatigue);
-            if (Snapshot.Tick - sampleTick >= 100)
+            var ledger = presentationSnapshot.Ledger;
+            int unmet = presentationSnapshot.Agents.Count(agent => agent.Needs.Hunger >= 0.8);
+            double fatigue = presentationSnapshot.Agents.Count == 0 ? 0 : presentationSnapshot.Agents.Average(agent => agent.Needs.Fatigue);
+            if (presentationSnapshot.Tick - sampleTick >= 100)
             {
                 lastWindow = FormattableString.Invariant(
-                    $"T{sampleTick + 1}-{Snapshot.Tick}: +F/W {ledger.NaturalFoodRegrowth - sampleLedger.NaturalFoodRegrowth}/{ledger.NaturalFuelRegrowth - sampleLedger.NaturalFuelRegrowth} | harvest {ledger.FoodHarvested - sampleLedger.FoodHarvested}/{ledger.FuelHarvested - sampleLedger.FuelHarvested} | use {ledger.FoodConsumed - sampleLedger.FoodConsumed}/{ledger.FuelConsumed - sampleLedger.FuelConsumed} | trade OK/no {ledger.CompletedTrades - sampleLedger.CompletedTrades}/{ledger.RefusedTrades - sampleLedger.RefusedTrades}");
-                sampleTick = Snapshot.Tick;
+                    $"T{sampleTick + 1}-{presentationSnapshot.Tick}: +F/W {ledger.NaturalFoodRegrowth - sampleLedger.NaturalFoodRegrowth}/{ledger.NaturalFuelRegrowth - sampleLedger.NaturalFuelRegrowth} | harvest {ledger.FoodHarvested - sampleLedger.FoodHarvested}/{ledger.FuelHarvested - sampleLedger.FuelHarvested} | use {ledger.FoodConsumed - sampleLedger.FoodConsumed}/{ledger.FuelConsumed - sampleLedger.FuelConsumed} | trade OK/no {ledger.CompletedTrades - sampleLedger.CompletedTrades}/{ledger.RefusedTrades - sampleLedger.RefusedTrades}");
+                sampleTick = presentationSnapshot.Tick;
                 sampleLedger = ledger;
             }
             ui.Ecology.text = FormattableString.Invariant(
-                $"World truth | {detail}\nSince reset: renewal F/W {ledger.NaturalFoodRegrowth}/{ledger.NaturalFuelRegrowth} | debug in {ledger.DebugFoodInjections}/{ledger.DebugFuelInjections}\nHunger >= 0.8: {unmet}/{Snapshot.Agents.Count} | mean fatigue {fatigue:F2}\n{lastWindow}");
+                $"World truth | {detail}\nSince reset: renewal F/W {ledger.NaturalFoodRegrowth}/{ledger.NaturalFuelRegrowth} | debug in {ledger.DebugFoodInjections}/{ledger.DebugFuelInjections}\nHunger >= 0.8: {unmet}/{presentationSnapshot.Agents.Count} | mean fatigue {fatigue:F2}\n{lastWindow}");
         }
 
         private void RefreshTelemetry()
         {
-            RefreshEcology();
             ui.SimTime.text = FormattableString.Invariant($"{runtime.ElapsedSeconds:F2} s");
-            ui.Tick.text = Snapshot.Tick.ToString("N0", DisplayCulture);
-            ui.Population.text = Snapshot.Agents.Count.ToString("N0", DisplayCulture);
+            ui.Tick.text = presentationSnapshot.Tick.ToString("N0", DisplayCulture);
+            ui.Population.text = presentationSnapshot.Agents.Count.ToString("N0", DisplayCulture);
             ui.Speed.text = runtime.Speed.ToString(DisplayCulture) + "x";
             ui.Processing.text = FormattableString.Invariant($"{lastTickMilliseconds:F3} ms");
             ui.Backlog.text = runtime.Backlog.ToString("N0", DisplayCulture);
@@ -685,7 +690,7 @@ namespace Game.Simulation.Unity
             if (events.Count == EventCapacity)
                 events.Dequeue();
 
-            events.Enqueue(FormattableString.Invariant($"T{Snapshot.Tick,5}  {description}"));
+            events.Enqueue(FormattableString.Invariant($"T{presentationSnapshot.Tick,5}  {description}"));
             ui.Events.text = string.Join("\n", events.Reverse());
         }
     }

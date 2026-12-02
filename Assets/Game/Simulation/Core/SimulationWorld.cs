@@ -40,6 +40,7 @@ namespace Game.Simulation.Core
         private readonly bool resourceCirculationEnabled;
 
         private AgentState[] agents;
+        private AgentState[] nextAgentBuffer = Array.Empty<AgentState>();
         private AgentMemory[] memories;
         private bool[] hasExploreTarget;
         private WorldPosition[] exploreTargets;
@@ -282,14 +283,26 @@ namespace Game.Simulation.Core
                 refusedTrades);
         }
 
-        public WorldSnapshot GetSnapshot()
+        public WorldSnapshot GetSnapshot() => CaptureSnapshot(true, null);
+
+        internal WorldSnapshot GetPresentationSnapshot(int? inspectedAgentId) =>
+            CaptureSnapshot(false, inspectedAgentId);
+
+        private WorldSnapshot CaptureSnapshot(bool includeAllMemories, int? inspectedAgentId)
         {
             MemoryEntry[][] memoryCopies = null;
-            if (cognitionPolicy != null && memories.Length > 0)
+            MemoryEntry[] inspectedMemory = null;
+            if (cognitionPolicy != null && includeAllMemories && memories.Length > 0)
             {
                 memoryCopies = new MemoryEntry[memories.Length][];
                 for (int i = 0; i < memories.Length; i++)
                     memoryCopies[i] = memories[i].CopyEntries();
+            }
+            else if (cognitionPolicy != null && inspectedAgentId.HasValue)
+            {
+                int index = FindAgentIndex(inspectedAgentId.Value);
+                if (index >= 0)
+                    inspectedMemory = memories[index].CopyEntries();
             }
 
             return new WorldSnapshot(
@@ -297,14 +310,15 @@ namespace Game.Simulation.Core
                 Tick,
                 WorldWidth,
                 WorldHeight,
-                agents,
+                (AgentState[])agents.Clone(),
                 foodSources.Length == 0 ? Array.Empty<FoodSourceState>() : (FoodSourceState[])foodSources.Clone(),
                 fuelSources.Length == 0 ? Array.Empty<FuelSourceState>() : (FuelSourceState[])fuelSources.Clone(),
                 restLocations.Length == 0 ? Array.Empty<RestLocationState>() : (RestLocationState[])restLocations.Clone(),
                 dangerSources.Length == 0 ? Array.Empty<DangerSourceState>() : (DangerSourceState[])dangerSources.Clone(),
                 memoryCopies,
                 GetLedgerSnapshot(),
-                recentTrades.Count == 0 ? Array.Empty<TradeRecord>() : recentTrades.ToArray(), GetSourceOperations());
+                recentTrades.Count == 0 ? Array.Empty<TradeRecord>() : recentTrades.ToArray(),
+                GetSourceOperations(), inspectedAgentId, inspectedMemory);
         }
 
         public IReadOnlyList<MemoryEntry> GetAgentMemory(int agentId)
@@ -765,7 +779,7 @@ namespace Game.Simulation.Core
         private void StepLegacy()
         {
             long nextTick = checked(Tick + 1);
-            var nextAgents = new AgentState[agents.Length];
+            var nextAgents = GetNextAgentBuffer();
 
             for (int index = 0; index < agents.Length; index++)
             {
@@ -778,7 +792,7 @@ namespace Game.Simulation.Core
             }
 
             clock.Step();
-            agents = nextAgents;
+            PublishAgents(nextAgents);
         }
 
         private void StepCognition()
@@ -812,7 +826,8 @@ namespace Game.Simulation.Core
                     resourceCirculationEnabled ? agents : null,
                     resourceCirculationEnabled ? spatialGrid : null,
                     memory,
-                    observationBuffer);
+                    observationBuffer,
+                    useTickStartPositions: true);
 
                 double perceivedSafety = PerceptionSystem.ComputePerceivedSafety(
                     agent.Position, agent.Weights, observationBuffer, memory);
@@ -1053,7 +1068,7 @@ namespace Game.Simulation.Core
             }
 
             // 3E. Build final AgentState array and publish atomically.
-            var nextAgents = new AgentState[count];
+            var nextAgents = GetNextAgentBuffer();
             for (int i = 0; i < count; i++)
             {
                 var agent = agents[i];
@@ -1085,6 +1100,19 @@ namespace Game.Simulation.Core
             foodSources = nextFood;
             fuelSources = nextFuel;
             RenewSources();
+            PublishAgents(nextAgents);
+        }
+
+        private AgentState[] GetNextAgentBuffer()
+        {
+            if (nextAgentBuffer.Length != agents.Length)
+                nextAgentBuffer = new AgentState[agents.Length];
+            return nextAgentBuffer;
+        }
+
+        private void PublishAgents(AgentState[] nextAgents)
+        {
+            nextAgentBuffer = agents;
             agents = nextAgents;
         }
 
@@ -1457,6 +1485,9 @@ namespace Game.Simulation.Core
 
         private int FindAgentIndex(int id)
         {
+            if (id > 0 && id <= agents.Length && agents[id - 1].Id == id)
+                return id - 1;
+
             for (int i = 0; i < agents.Length; i++)
             {
                 if (agents[i].Id == id)
@@ -1536,6 +1567,8 @@ namespace Game.Simulation.Core
     public sealed class WorldSnapshot
     {
         private readonly MemoryEntry[][] agentMemories;
+        private readonly int? inspectedAgentId;
+        private readonly IReadOnlyList<MemoryEntry> inspectedMemory;
 
         internal WorldSnapshot(
             int seed,
@@ -1549,7 +1582,8 @@ namespace Game.Simulation.Core
             DangerSourceState[] dangerSources = null,
             MemoryEntry[][] agentMemories = null,
             ResourceLedgerSnapshot ledger = default,
-            TradeRecord[] recentTrades = null, SourceOperation[] sourceOperations = null)
+            TradeRecord[] recentTrades = null, SourceOperation[] sourceOperations = null,
+            int? inspectedAgentId = null, MemoryEntry[] inspectedMemory = null)
         {
             Seed = seed;
             Tick = tick;
@@ -1563,6 +1597,8 @@ namespace Game.Simulation.Core
             Ledger = ledger;
             RecentTrades = Array.AsReadOnly(recentTrades ?? Array.Empty<TradeRecord>());
             this.agentMemories = agentMemories;
+            this.inspectedAgentId = inspectedAgentId;
+            this.inspectedMemory = inspectedMemory == null ? Array.Empty<MemoryEntry>() : Array.AsReadOnly(inspectedMemory);
             SourceOperations = Array.AsReadOnly(sourceOperations ?? Array.Empty<SourceOperation>());
         }
 
@@ -1582,7 +1618,7 @@ namespace Game.Simulation.Core
         public IReadOnlyList<MemoryEntry> GetAgentMemory(int agentId)
         {
             if (agentMemories == null)
-                return Array.Empty<MemoryEntry>();
+                return agentId == inspectedAgentId ? inspectedMemory : Array.Empty<MemoryEntry>();
 
             for (int i = 0; i < Agents.Count; i++)
             {

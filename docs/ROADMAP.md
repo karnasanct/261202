@@ -8,7 +8,8 @@
 | R2 | Autonomous Agent Cognition & Decision-Making (including risk-aware decision stability patch) | Director Live QA approved |
 | R3 | Agent Interaction & Resource Circulation | Director video Live QA approved. |
 | R4 | Renewable Resources & Emergent Adaptation | Director approved. |
+| R5 | Scalability & Performance | Director Live QA approved. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 
-**Proposed next** — R5 Scalability & Performance, pending a separate work order.
+**Next** — R6 3D World Integration.

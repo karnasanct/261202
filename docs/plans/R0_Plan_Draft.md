@@ -10,4 +10,4 @@
 
 **SCRAPPED** — Fixed quarter-view premise and automatic carryover of the historical P1 demo.
 
-R2, R3, and R4 are approved. R5 Scalability & Performance is proposed. See the [current roadmap](../ROADMAP.md).
+R2 through R5 are approved. R6 3D World Integration is next. See the [current roadmap](../ROADMAP.md).

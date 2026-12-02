@@ -195,3 +195,20 @@ Headless Core, seed 42, eight agents, 100 × 100 world, 3,000 ticks per run. Con
 | R3 finite | 2,001–3,000 | 0/25 | 0/0 | 0/21 | 0/33 | 0/0 | 8,000 |
 
 F/W is food/fuel. During ticks 1,501–2,000, shock-run agent A1 spent 121 ticks exploring. Following restoration, A1 gathered and ate in each of the final two 500-tick windows. Results characterize a single seed, population, tuning, and horizon. The finite reference starts with different capacities. The paired comparison measures food renewal suspension and restoration. Long-run sustainability, other interventions, multi-seed generalization, and R4 scaling remain unmeasured. R5 Scalability & Performance is proposed.
+
+## 2026-12-02 — R5 closeout
+
+Director confirmed Live QA without issues. Prior verification recorded Unity 6000.6.11f1 compile success, Console zero errors and warnings, 43/43 EditMode and 8/8 scoped PlayMode passes. All 3,852 checks across three seeds, finite and renewable scenarios, shocks and reset matched exactly, with zero food or fuel conservation error. Closeout reused the existing results.
+
+Headless R4 workload on Intel i7-12700H, Windows x64 build 26300, .NET 10.0.15 Release, single thread, workstation GC, tiering disabled, seed 42, 120 warmup and 180 measured ticks per repeat, three repeats. The fixed workload held area and supply constant. The scaled workload grew area and site capacities with population. Entries are medians of repeat statistics. See [the benchmark harness](../tools/SimulationBenchmark/README.md).
+
+| Fixture | Agents | Mean ms/tick | Median ms/tick | P95 ms/tick | Allocated B/tick |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 100 | 0.507 → 0.298 | 0.536 → 0.282 | 0.691 → 0.394 | 31536 → 312 |
+| Fixed | 1,000 | 15.010 → 2.903 | 17.150 → 2.874 | 18.637 → 3.357 | 312393 → 369 |
+| Fixed | 5,000 | 112.040 → 16.727 | 98.134 → 16.564 | 224.326 → 18.513 | 1561856 → 1832 |
+| Scaled | 100 | 0.566 → 0.300 | 0.550 → 0.283 | 0.703 → 0.409 | 31521 → 297 |
+| Scaled | 1,000 | 6.457 → 3.152 | 6.945 → 3.101 | 7.924 → 3.669 | 312420 → 396 |
+| Scaled | 5,000 | 32.321 → 13.668 | 33.408 → 13.542 | 36.558 → 15.042 | 1560436 → 412 |
+
+All optimized measured windows had zero collections. Baseline Gen 0/1/2 counts were 0/0/0 at 100, 16/16/16 at 1,000 and 44/44/44 at 5,000 in both fixtures. Benchmark operation counts matched. The instrumented 1,000-agent fixed fixture measured peer queries at 5.382 → 0.428 ms/tick. The separate Unity 5,000-agent CPU probe measured viewer publication at 5.715 → 2.190 ms median and Canvas work at 5.071 → 5.152 ms median. Canvas remains a presentation bottleneck. GPU timing and reliable Unity allocation metrics were unavailable.

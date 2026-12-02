@@ -104,6 +104,27 @@ namespace Game.Simulation.Tests.PlayMode
 
         private static void Click(string name) => Find<Button>(name).onClick.Invoke();
 
+        [UnityTest]
+        public IEnumerator InspectorFollowsSelectionWithoutChangingPublishedFullSnapshot()
+        {
+            var viewer = Object.FindAnyObjectByType<SimulationViewer>();
+            Click("Step Button");
+            var captured = viewer.Snapshot;
+            Assert.That(captured.Agents.Count(agent => captured.GetAgentMemory(agent.Id).Count > 0), Is.GreaterThan(1));
+
+            Click("Next Agent Button");
+            Assert.That(viewer.SelectedAgentId, Is.EqualTo(1));
+            Assert.That(Find<TMP_Text>("Selected Agent").text, Does.Contain("Agent 0001"));
+            Assert.That(viewer.Snapshot, Is.SameAs(captured));
+            Click("Next Agent Button");
+            Click("Step Button");
+            Assert.That(viewer.SelectedAgentId, Is.EqualTo(2));
+            Assert.That(Find<TMP_Text>("Selected Agent").text, Does.Contain("Agent 0002"));
+            Assert.That(viewer.Snapshot.Tick, Is.EqualTo(2));
+            Assert.That(captured.Tick, Is.EqualTo(1));
+            yield return null;
+        }
+
         private static T Find<T>(string name, string parentName = null) where T : Component
         {
             return Object.FindObjectsByType<T>().Single(component =>

@@ -31,3 +31,7 @@ The pure Core owns source stocks, individual inventories, local observations, vo
 ## R4 renewal and interventions
 
 Core owns per-site renewal clocks. Eligible, accessible sites with room earn one unit per configured interval. Full, suspended, and disabled sites accrue no renewal credit. Depletion leaves a recoverable site, while removal drops the site and its clock for the current run. Disabled sites are unavailable to harvest and absent from local observations. Agents update memories through the existing perception rules. The ledger accounts for natural inflow, debug injections and removals, and consumption. Harvest and barter transfer existing units. Unity renders snapshots and submits interventions through the adapter. The Core dependency remains netstandard only, and the project assembly graph is acyclic.
+
+## R5 performance boundary
+
+The Core swaps two privately owned agent buffers and copies agent state when publishing immutable snapshots. Packed spatial cells preserve traversal order and candidate semantics. The viewer publishes positions for all agents and copies beliefs for the inspected agent. The public viewer snapshot still exposes every agent's captured memory. Tick rate, queued backlog, and deterministic conflict handling remain unchanged.

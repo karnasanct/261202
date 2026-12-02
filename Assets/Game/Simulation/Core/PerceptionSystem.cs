@@ -130,8 +130,11 @@ namespace Game.Simulation.Core
         private int cols;
         private int rows;
         private double inverseCellSize;
-        private int[] cellHeads = Array.Empty<int>();
-        private int[] nextIndices = Array.Empty<int>();
+        private int[] cellStarts = Array.Empty<int>();
+        private int[] cellEnds = Array.Empty<int>();
+        private int[] agentCells = Array.Empty<int>();
+        private int[] orderedIndices = Array.Empty<int>();
+        private WorldPosition[] orderedPositions = Array.Empty<WorldPosition>();
 
         public void Rebuild(AgentState[] agents, double worldWidth, double worldHeight, double cellSize)
         {
@@ -141,20 +144,40 @@ namespace Game.Simulation.Core
             rows = Math.Max(1, Math.Min(64, (int)Math.Ceiling(worldHeight * inverseCellSize)));
             int totalCells = cols * rows;
 
-            if (cellHeads.Length < totalCells)
-                cellHeads = new int[totalCells];
-            for (int i = 0; i < totalCells; i++)
-                cellHeads[i] = -1;
-
+            if (cellStarts.Length < totalCells)
+            {
+                cellStarts = new int[totalCells];
+                cellEnds = new int[totalCells];
+            }
+            Array.Clear(cellEnds, 0, totalCells);
             int count = agents.Length;
-            if (nextIndices.Length < count)
-                nextIndices = new int[count];
+            if (orderedIndices.Length < count)
+            {
+                agentCells = new int[count];
+                orderedIndices = new int[count];
+                orderedPositions = new WorldPosition[count];
+            }
 
             for (int i = 0; i < count; i++)
             {
                 int cell = GetCellIndex(agents[i].Position);
-                nextIndices[i] = cellHeads[cell];
-                cellHeads[cell] = i;
+                agentCells[i] = cell;
+                cellEnds[cell]++;
+            }
+            int offset = 0;
+            for (int cell = 0; cell < totalCells; cell++)
+            {
+                int length = cellEnds[cell];
+                cellStarts[cell] = offset;
+                cellEnds[cell] = offset;
+                offset += length;
+            }
+            // Match the old head-insertion lists: reverse registration order within each cell.
+            for (int i = count - 1; i >= 0; i--)
+            {
+                int slot = cellEnds[agentCells[i]]++;
+                orderedIndices[slot] = i;
+                orderedPositions[slot] = agents[i].Position;
             }
         }
 
@@ -164,7 +187,16 @@ namespace Game.Simulation.Core
             double radius,
             AgentState[] agents,
             List<PeerObservation> output,
-            int maxPeers)
+            int maxPeers) => QueryPeers(selfIndex, origin, radius, agents, output, maxPeers, false);
+
+        internal void QueryPeers(
+            int selfIndex,
+            WorldPosition origin,
+            double radius,
+            AgentState[] agents,
+            List<PeerObservation> output,
+            int maxPeers,
+            bool useTickStartPositions)
         {
             if (cols <= 0 || rows <= 0 || agents.Length <= 1)
                 return;
@@ -180,22 +212,21 @@ namespace Game.Simulation.Core
                 int rowOffset = cy * cols;
                 for (int cx = minCx; cx <= maxCx; cx++)
                 {
-                    int idx = cellHeads[rowOffset + cx];
-                    while (idx != -1)
+                    int cell = rowOffset + cx;
+                    int end = cellEnds[cell];
+                    for (int slot = cellStarts[cell]; slot < end; slot++)
                     {
-                        if (idx != selfIndex)
-                        {
-                            var peer = agents[idx];
-                            if (PerceptionSystem.DistanceSquared(origin, peer.Position) <= radiusSq)
-                            {
-                                // Only expose public peer identity, position, and public trade advertisement.
-                                output.Add(new PeerObservation(peer.Id, peer.Position, peer.ActiveOffer));
-                                if (output.Count >= maxPeers)
-                                    return;
-                            }
-                        }
+                        int idx = orderedIndices[slot];
+                        if (idx == selfIndex)
+                            continue;
+                        var position = useTickStartPositions ? orderedPositions[slot] : agents[idx].Position;
+                        if (!(PerceptionSystem.DistanceSquared(origin, position) <= radiusSq))
+                            continue;
 
-                        idx = nextIndices[idx];
+                        ref readonly var peer = ref agents[idx];
+                        output.Add(new PeerObservation(peer.Id, position, peer.ActiveOffer));
+                        if (output.Count >= maxPeers)
+                            return;
                     }
                 }
             }
@@ -323,7 +354,24 @@ namespace Game.Simulation.Core
             AgentState[] allAgents,
             LocalSpatialGrid spatialGrid,
             AgentMemory memory,
-            AgentObservationBuffer buffer)
+            AgentObservationBuffer buffer) =>
+            ObserveAndUpdateMemory(selfIndex, agentPosition, perceptionRadius, currentTick, foodSources,
+                fuelSources, restLocations, dangerSources, allAgents, spatialGrid, memory, buffer, false);
+
+        internal static void ObserveAndUpdateMemory(
+            int selfIndex,
+            WorldPosition agentPosition,
+            double perceptionRadius,
+            long currentTick,
+            FoodSourceState[] foodSources,
+            FuelSourceState[] fuelSources,
+            RestLocationState[] restLocations,
+            DangerSourceState[] dangerSources,
+            AgentState[] allAgents,
+            LocalSpatialGrid spatialGrid,
+            AgentMemory memory,
+            AgentObservationBuffer buffer,
+            bool useTickStartPositions)
         {
             buffer.Clear();
             double radiusSq = perceptionRadius * perceptionRadius;
@@ -359,7 +407,7 @@ namespace Game.Simulation.Core
             if (allAgents != null && spatialGrid != null && selfIndex >= 0)
             {
                 spatialGrid.QueryPeers(selfIndex, agentPosition, perceptionRadius, allAgents,
-                    buffer.VisiblePeers, AgentObservationBuffer.MaxObservedPeers);
+                    buffer.VisiblePeers, AgentObservationBuffer.MaxObservedPeers, useTickStartPositions);
             }
 
             // 1. Decay old beliefs before recording fresh observations.

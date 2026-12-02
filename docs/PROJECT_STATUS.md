@@ -1,6 +1,6 @@
 # Project Status
 
-**R4 approved.** Director approval was recorded on 2026-12-02. See the verification ledger for video evidence provenance.
+**R5 approved.** The Director confirmed Live QA on 2026-12-02.
 
 | Item | Verified baseline |
 | --- | --- |
@@ -9,8 +9,8 @@
 | Research scene | `Assets/Game/Simulation/Scenes/R0_Simulation.unity` |
 | Bootstrap regression scene | `Assets/Game/Simulation/Scenes/R0_Bootstrap.unity` |
 | Compilation / Editor Console | `compilationFailed: false`, 0 errors, 0 warnings |
-| All project EditMode tests | 41 passed, 0 failed, 0 skipped, 0 inconclusive |
-| Scoped R0–R4 PlayMode tests | 7 passed, 0 failed, 0 skipped, 0 inconclusive |
-| Proposed next milestone | R5 — Scalability & Performance |
+| All project EditMode tests | 43 passed, 0 failed, 0 skipped, 0 inconclusive |
+| Scoped R0–R5 PlayMode tests | 8 passed, 0 failed, 0 skipped, 0 inconclusive |
+| Next milestone | R6 — 3D World Integration |
 
 See the [verification and benchmark ledger](PROGRESS.md), [assembly graph](ARCHITECTURE.md), and [roadmap](ROADMAP.md).

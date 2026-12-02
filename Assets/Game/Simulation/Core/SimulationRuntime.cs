@@ -26,6 +26,10 @@ namespace Game.Simulation.Core
 
         public WorldSnapshot GetSnapshot() => world.GetSnapshot();
 
+        // Presentation needs positions for all agents and beliefs only for the inspected agent.
+        public WorldSnapshot GetPresentationSnapshot(int? inspectedAgentId) =>
+            world.GetPresentationSnapshot(inspectedAgentId);
+
         public bool MoveFoodSource(int foodId, WorldPosition newPosition) => world.MoveFoodSource(foodId, newPosition);
 
         public bool RemoveFoodSource(int foodId) => world.RemoveFoodSource(foodId);
