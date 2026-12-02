@@ -10,7 +10,13 @@ namespace Game.Simulation.Core
         Eat = 3,
         SeekRest = 4,
         Rest = 5,
-        Flee = 6
+        Flee = 6,
+        GatherFood = 7,
+        SeekFuel = 8,
+        GatherFuel = 9,
+        EatFromInventory = 10,
+        ApproachPeer = 11,
+        Trade = 12
     }
 
     public enum WorldEntityKind
@@ -18,7 +24,9 @@ namespace Game.Simulation.Core
         None = 0,
         Food = 1,
         Rest = 2,
-        Danger = 3
+        Danger = 3,
+        Fuel = 4,
+        Peer = 5
     }
 
     public enum DecisionReason
@@ -35,7 +43,13 @@ namespace Game.Simulation.Core
         FleeingPerceivedDanger = 9,
         UrgentThreatInterrupt = 10,
         CommittedAction = 11,
-        SourceMissingOrDepleted = 12
+        SourceMissingOrDepleted = 12,
+        GatheringFoodForStock = 13,
+        SeekingFuelSource = 14,
+        GatheringFuelForStock = 15,
+        EatingOwnedFood = 16,
+        ApproachingPeerToTrade = 17,
+        VoluntaryBarterAccepted = 18
     }
 
     public readonly struct AgentNeeds : IEquatable<AgentNeeds>
@@ -384,7 +398,15 @@ namespace Game.Simulation.Core
     public readonly struct AgentIntent
     {
         public AgentIntent(AgentActionType action, int targetEntityId, WorldPosition desiredPosition,
-            bool hasExploreTarget, WorldPosition exploreTarget, AgentDecisionSummary decision)
+            bool hasExploreTarget, WorldPosition exploreTarget, AgentDecisionSummary decision,
+            long acceptedOfferId = 0,
+            bool wantsAdvertiseOffer = false,
+            ResourceKind advertiseOfferKind = ResourceKind.None,
+            int advertiseOfferQuantity = 0,
+            ResourceKind advertiseRequestKind = ResourceKind.None,
+            int advertiseRequestQuantity = 0,
+            long refusedOfferId = 0,
+            int refusedPeerId = 0)
         {
             Action = action;
             TargetEntityId = targetEntityId;
@@ -392,6 +414,14 @@ namespace Game.Simulation.Core
             HasExploreTarget = hasExploreTarget;
             ExploreTarget = exploreTarget;
             Decision = decision;
+            AcceptedOfferId = acceptedOfferId;
+            WantsAdvertiseOffer = wantsAdvertiseOffer;
+            AdvertiseOfferKind = advertiseOfferKind;
+            AdvertiseOfferQuantity = advertiseOfferQuantity;
+            AdvertiseRequestKind = advertiseRequestKind;
+            AdvertiseRequestQuantity = advertiseRequestQuantity;
+            RefusedOfferId = refusedOfferId;
+            RefusedPeerId = refusedPeerId;
         }
 
         public AgentActionType Action { get; }
@@ -400,5 +430,13 @@ namespace Game.Simulation.Core
         public bool HasExploreTarget { get; }
         public WorldPosition ExploreTarget { get; }
         public AgentDecisionSummary Decision { get; }
+        public long AcceptedOfferId { get; }
+        public bool WantsAdvertiseOffer { get; }
+        public ResourceKind AdvertiseOfferKind { get; }
+        public int AdvertiseOfferQuantity { get; }
+        public ResourceKind AdvertiseRequestKind { get; }
+        public int AdvertiseRequestQuantity { get; }
+        public long RefusedOfferId { get; }
+        public int RefusedPeerId { get; }
     }
 }

@@ -156,3 +156,19 @@ Windows x64 (`26300`), `.NET 10.0.15` Release, single thread, tiered compilation
 
 **Known performance limitations**: `AgentState` carries an inline `AgentDecisionSummary` (top 3 candidate scores), increasing struct size (~232 bytes/agent). At 1,000 agents, the per-tick replacement `AgentState[]` (~232 KB) exceeds .NET's 85 KB Large Object Heap threshold, causing Gen 2 collections. Pooling state buffers or separating cold decision summaries from hot agent state remains a deferred optimization candidate.
 
+
+## 2026-12-02 — R3 closeout
+
+Director accepted video Live QA. Prior verification reported compile success, Console 0 errors and 0 warnings, EditMode 37/37 and scoped PlayMode 6/6 in R0_Simulation. Closeout did not rerun those tests.
+
+Seed 42, eight agents, 350 ticks: food/fuel harvest 70/39, consumption 39/3, trades completed/refused 15/23, both balance errors zero. Offer 31 was refused by three peers before A1 accepted at tick 347. The scenario uses finite stocks and fixed 1:1 advertised quantities.
+
+Headless benchmark reported on Windows x64, .NET 10.0.15 Release, single thread, seed 42, 500 warmup and 1,000 timed Core Step ticks. Source maxima were scaled by max(1,N/10).
+
+| Agents | Median ms | P95 ms | Bytes/tick | Completed / refused |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 0.0406 | 0.0659 | 3417 | 23 / 205 |
+| 100 | 0.6399 | 0.9089 | 31518 | 187 / 5906 |
+| 1000 | 8.2518 | 12.4459 | 312383 | 582 / 42943 |
+
+At 1,000 agents, Gen 0/1/2 counts were 90 each. Large state arrays and dense peer evaluation remain limits. Separately, the 5,000-agent viewer video showed backlog at 5x, recovery at 1x, and rapid depletion at unchanged supply. That run was a viewer stress observation.

@@ -19,6 +19,9 @@ namespace Game.Simulation.Unity
         private static readonly Color32 Selected = new Color32(255, 199, 112, 255);
         private static readonly Color32 FoodFill = new Color32(118, 214, 114, 255);
         private static readonly Color32 FoodEmpty = new Color32(62, 92, 68, 255);
+        private static readonly Color32 FuelFill = new Color32(236, 152, 74, 255);
+        private static readonly Color32 FuelEmpty = new Color32(102, 72, 46, 255);
+        private static readonly Color32 OfferBadge = new Color32(255, 240, 170, 220);
         private static readonly Color32 RestColor = new Color32(98, 178, 238, 255);
         private static readonly Color32 RestRing = new Color32(98, 178, 238, 90);
         private static readonly Color32 DangerColor = new Color32(238, 92, 88, 255);
@@ -113,6 +116,21 @@ namespace Game.Simulation.Unity
                 }
             }
 
+            // 2B. Draw fuel sources (actual world state)
+            var fuelSources = snapshot.FuelSources;
+            for (int i = 0; i < fuelSources.Count; i++)
+            {
+                var fuel = fuelSources[i];
+                Vector2 center = Project(fuel.Position, plot);
+                AddRect(mesh, center.x - 7f, center.y - 7f, 14f, 14f, FuelEmpty);
+                float ratio = fuel.MaxQuantity > 0 ? Mathf.Clamp01((float)fuel.Quantity / fuel.MaxQuantity) : 0f;
+                if (ratio > 0.01f)
+                {
+                    float fillHeight = Mathf.Max(2f, 10f * ratio);
+                    AddRect(mesh, center.x - 5f, center.y - 5f, 10f, fillHeight, FuelFill);
+                }
+            }
+
             // 3. Draw danger sources (actual world state)
             var dangerSources = snapshot.DangerSources;
             for (int i = 0; i < dangerSources.Count; i++)
@@ -137,8 +155,12 @@ namespace Game.Simulation.Unity
                 }
                 else
                 {
-                    Color32 tint = agent.CurrentAction == AgentActionType.Flee ? AgentFlee : Agent;
+                    Color32 tint = agent.CurrentAction == AgentActionType.Flee
+                        ? AgentFlee
+                        : (agent.CurrentAction == AgentActionType.Trade ? OfferBadge : Agent);
                     AddDiamond(mesh, point, markerSize, tint);
+                    if (agent.ActiveOffer.IsValid && snapshot.Agents.Count <= 1000)
+                        AddRect(mesh, point.x - 2f, point.y + markerSize + 2f, 4f, 4f, OfferBadge);
                 }
             }
 

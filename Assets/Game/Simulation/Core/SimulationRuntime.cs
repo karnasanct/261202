@@ -30,7 +30,11 @@ namespace Game.Simulation.Core
 
         public bool RemoveFoodSource(int foodId) => world.RemoveFoodSource(foodId);
 
+        public bool DepleteFuelSource(int fuelId) => world.DepleteFuelSource(fuelId);
+
         public bool ReplenishFoodSource(int foodId, double amount) => world.ReplenishFoodSource(foodId, amount);
+
+        public bool ReplenishFuelSource(int fuelId, int amount) => world.ReplenishFuelSource(fuelId, amount);
 
         public void ReplenishAllFoodSources() => world.ReplenishAllFoodSources();
 

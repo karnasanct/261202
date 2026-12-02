@@ -9,3 +9,5 @@
 - **Next** is R2 Autonomous Agent Cognition & Decision-Making, pending a separate work order.
 
 **SCRAPPED** — Fixed quarter-view premise and automatic carryover of the historical P1 demo.
+
+R2 and R3 are approved. The next checkpoint is R4 Renewable Resources & Emergent Adaptation. See the [current roadmap](../ROADMAP.md).

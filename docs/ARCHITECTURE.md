@@ -23,3 +23,7 @@ The compiled project graph is strictly acyclic. In autonomous cognition mode (`S
 The viewer uses uGUI and TMP, and the scene uses `InputSystemUIInputModule`. `SimulationViewer` runs at execution order `-50` to process elapsed time before UI events, accruing elapsed time at the active speed before a pause or speed change and processing up to eight ticks per frame while retaining backlog. The viewer separates `World Truth` from `Agent Memory` and renders food, rest, danger, perception radius, and remembered target overlays in `AgentPlot`.
 
 Use **Game > Simulation > Rebuild R0 Bootstrap Scene** or **Rebuild R0 Simulation Scene**. Both scenes are registered in Build Settings. Rebuilding the research scene retains its GUID and a single enabled entry.
+
+## R3 resource circulation
+
+The pure Core owns source stocks, individual inventories, local observations, voluntary atomic barter and the conservation ledger. Unity displays snapshots and submits explicit source interventions. The R3 world uses finite sources, while the earlier reference scenarios remain available.

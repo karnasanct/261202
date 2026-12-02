@@ -5,7 +5,7 @@ namespace Game.Simulation.Core
 {
     public sealed class AgentMemory
     {
-        public const int DefaultCapacity = 12;
+        public const int DefaultCapacity = 16;
         public const long DefaultMaxAgeTicks = 240;
 
         private readonly List<MemoryEntry> entries;
@@ -121,35 +121,152 @@ namespace Game.Simulation.Core
         }
     }
 
+    /// <summary>
+    /// Flat-array spatial hash grid rebuilt once per tick in O(N) with zero per-tick allocations.
+    /// Avoids O(N^2) all-pairs peer scans at large populations.
+    /// </summary>
+    public sealed class LocalSpatialGrid
+    {
+        private int cols;
+        private int rows;
+        private double inverseCellSize;
+        private int[] cellHeads = Array.Empty<int>();
+        private int[] nextIndices = Array.Empty<int>();
+
+        public void Rebuild(AgentState[] agents, double worldWidth, double worldHeight, double cellSize)
+        {
+            double safeCell = cellSize > 1.0d ? cellSize : 1.0d;
+            inverseCellSize = 1.0d / safeCell;
+            cols = Math.Max(1, Math.Min(64, (int)Math.Ceiling(worldWidth * inverseCellSize)));
+            rows = Math.Max(1, Math.Min(64, (int)Math.Ceiling(worldHeight * inverseCellSize)));
+            int totalCells = cols * rows;
+
+            if (cellHeads.Length < totalCells)
+                cellHeads = new int[totalCells];
+            for (int i = 0; i < totalCells; i++)
+                cellHeads[i] = -1;
+
+            int count = agents.Length;
+            if (nextIndices.Length < count)
+                nextIndices = new int[count];
+
+            for (int i = 0; i < count; i++)
+            {
+                int cell = GetCellIndex(agents[i].Position);
+                nextIndices[i] = cellHeads[cell];
+                cellHeads[cell] = i;
+            }
+        }
+
+        public void QueryPeers(
+            int selfIndex,
+            WorldPosition origin,
+            double radius,
+            AgentState[] agents,
+            List<PeerObservation> output,
+            int maxPeers)
+        {
+            if (cols <= 0 || rows <= 0 || agents.Length <= 1)
+                return;
+
+            double radiusSq = radius * radius;
+            int minCx = ClampCell((int)((origin.X - radius) * inverseCellSize), cols);
+            int maxCx = ClampCell((int)((origin.X + radius) * inverseCellSize), cols);
+            int minCy = ClampCell((int)((origin.Y - radius) * inverseCellSize), rows);
+            int maxCy = ClampCell((int)((origin.Y + radius) * inverseCellSize), rows);
+
+            for (int cy = minCy; cy <= maxCy; cy++)
+            {
+                int rowOffset = cy * cols;
+                for (int cx = minCx; cx <= maxCx; cx++)
+                {
+                    int idx = cellHeads[rowOffset + cx];
+                    while (idx != -1)
+                    {
+                        if (idx != selfIndex)
+                        {
+                            var peer = agents[idx];
+                            if (PerceptionSystem.DistanceSquared(origin, peer.Position) <= radiusSq)
+                            {
+                                // Only expose public peer identity, position, and public trade advertisement.
+                                output.Add(new PeerObservation(peer.Id, peer.Position, peer.ActiveOffer));
+                                if (output.Count >= maxPeers)
+                                    return;
+                            }
+                        }
+
+                        idx = nextIndices[idx];
+                    }
+                }
+            }
+        }
+
+        private int GetCellIndex(WorldPosition pos)
+        {
+            int cx = ClampCell((int)(pos.X * inverseCellSize), cols);
+            int cy = ClampCell((int)(pos.Y * inverseCellSize), rows);
+            return cy * cols + cx;
+        }
+
+        private static int ClampCell(int value, int limit)
+        {
+            if (value < 0) return 0;
+            return value >= limit ? limit - 1 : value;
+        }
+    }
+
     public sealed class AgentObservationBuffer
     {
+        public const int MaxObservedPeers = 12;
+
         public List<FoodSourceState> VisibleFood { get; } = new List<FoodSourceState>(8);
+        public List<FuelSourceState> VisibleFuel { get; } = new List<FuelSourceState>(8);
         public List<RestLocationState> VisibleRest { get; } = new List<RestLocationState>(4);
         public List<DangerSourceState> VisibleDanger { get; } = new List<DangerSourceState>(4);
+        public List<PeerObservation> VisiblePeers { get; } = new List<PeerObservation>(MaxObservedPeers);
 
         public void Clear()
         {
             VisibleFood.Clear();
+            VisibleFuel.Clear();
             VisibleRest.Clear();
             VisibleDanger.Clear();
+            VisiblePeers.Clear();
         }
     }
 
     public readonly struct AgentPerceptionView
     {
+        private static readonly IReadOnlyList<FuelSourceState> EmptyFuel = Array.Empty<FuelSourceState>();
+        private static readonly IReadOnlyList<PeerObservation> EmptyPeers = Array.Empty<PeerObservation>();
+
         public AgentPerceptionView(
             IReadOnlyList<FoodSourceState> visibleFood,
             IReadOnlyList<RestLocationState> visibleRest,
             IReadOnlyList<DangerSourceState> visibleDanger)
+            : this(visibleFood, EmptyFuel, visibleRest, visibleDanger, EmptyPeers)
+        {
+        }
+
+        public AgentPerceptionView(
+            IReadOnlyList<FoodSourceState> visibleFood,
+            IReadOnlyList<FuelSourceState> visibleFuel,
+            IReadOnlyList<RestLocationState> visibleRest,
+            IReadOnlyList<DangerSourceState> visibleDanger,
+            IReadOnlyList<PeerObservation> visiblePeers)
         {
             VisibleFood = visibleFood;
+            VisibleFuel = visibleFuel;
             VisibleRest = visibleRest;
             VisibleDanger = visibleDanger;
+            VisiblePeers = visiblePeers;
         }
 
         public IReadOnlyList<FoodSourceState> VisibleFood { get; }
+        public IReadOnlyList<FuelSourceState> VisibleFuel { get; }
         public IReadOnlyList<RestLocationState> VisibleRest { get; }
         public IReadOnlyList<DangerSourceState> VisibleDanger { get; }
+        public IReadOnlyList<PeerObservation> VisiblePeers { get; }
     }
 
     public static class PerceptionSystem
@@ -179,6 +296,35 @@ namespace Game.Simulation.Core
             AgentMemory memory,
             AgentObservationBuffer buffer)
         {
+            ObserveAndUpdateMemory(
+                -1,
+                agentPosition,
+                perceptionRadius,
+                currentTick,
+                foodSources,
+                Array.Empty<FuelSourceState>(),
+                restLocations,
+                dangerSources,
+                null,
+                null,
+                memory,
+                buffer);
+        }
+
+        public static void ObserveAndUpdateMemory(
+            int selfIndex,
+            WorldPosition agentPosition,
+            double perceptionRadius,
+            long currentTick,
+            FoodSourceState[] foodSources,
+            FuelSourceState[] fuelSources,
+            RestLocationState[] restLocations,
+            DangerSourceState[] dangerSources,
+            AgentState[] allAgents,
+            LocalSpatialGrid spatialGrid,
+            AgentMemory memory,
+            AgentObservationBuffer buffer)
+        {
             buffer.Clear();
             double radiusSq = perceptionRadius * perceptionRadius;
 
@@ -187,6 +333,13 @@ namespace Game.Simulation.Core
                 var food = foodSources[index];
                 if (DistanceSquared(agentPosition, food.Position) <= radiusSq)
                     buffer.VisibleFood.Add(food);
+            }
+
+            for (int index = 0; index < fuelSources.Length; index++)
+            {
+                var fuel = fuelSources[index];
+                if (DistanceSquared(agentPosition, fuel.Position) <= radiusSq)
+                    buffer.VisibleFuel.Add(fuel);
             }
 
             for (int index = 0; index < restLocations.Length; index++)
@@ -201,6 +354,12 @@ namespace Game.Simulation.Core
                 var danger = dangerSources[index];
                 if (DistanceSquared(agentPosition, danger.Position) <= radiusSq)
                     buffer.VisibleDanger.Add(danger);
+            }
+
+            if (allAgents != null && spatialGrid != null && selfIndex >= 0)
+            {
+                spatialGrid.QueryPeers(selfIndex, agentPosition, perceptionRadius, allAgents,
+                    buffer.VisiblePeers, AgentObservationBuffer.MaxObservedPeers);
             }
 
             // 1. Decay old beliefs before recording fresh observations.
@@ -227,6 +386,13 @@ namespace Game.Simulation.Core
                     WorldEntityKind.Food, food.Id, food.Position, currentTick, 1.0d, food.Quantity));
             }
 
+            for (int index = 0; index < buffer.VisibleFuel.Count; index++)
+            {
+                var fuel = buffer.VisibleFuel[index];
+                memory.Upsert(new MemoryEntry(
+                    WorldEntityKind.Fuel, fuel.Id, fuel.Position, currentTick, 1.0d, fuel.Quantity));
+            }
+
             for (int index = 0; index < buffer.VisibleRest.Count; index++)
             {
                 var rest = buffer.VisibleRest[index];
@@ -239,6 +405,24 @@ namespace Game.Simulation.Core
                 var danger = buffer.VisibleDanger[index];
                 memory.Upsert(new MemoryEntry(
                     WorldEntityKind.Danger, danger.Id, danger.Position, currentTick, 1.0d, danger.Intensity));
+            }
+
+            // Bounded peer memory: record up to 4 visible peers (preferring those advertising offers).
+            int peersRecorded = 0;
+            for (int index = 0; index < buffer.VisiblePeers.Count && peersRecorded < 4; index++)
+            {
+                var peer = buffer.VisiblePeers[index];
+                if (!peer.HasOffer && peersRecorded >= 2)
+                    continue;
+
+                memory.Upsert(new MemoryEntry(
+                    WorldEntityKind.Peer,
+                    peer.PeerId,
+                    peer.Position,
+                    currentTick,
+                    1.0d,
+                    peer.HasOffer ? (double)peer.AdvertisedOffer.OfferId : 0d));
+                peersRecorded++;
             }
         }
 
@@ -306,6 +490,16 @@ namespace Game.Simulation.Core
                     }
                     return false;
 
+                case WorldEntityKind.Fuel:
+                    for (int i = 0; i < buffer.VisibleFuel.Count; i++)
+                    {
+                        var fuel = buffer.VisibleFuel[i];
+                        if (fuel.Id == entry.EntityId &&
+                            DistanceSquared(fuel.Position, entry.LastSeenPosition) <= ContradictionPositionToleranceSq)
+                            return true;
+                    }
+                    return false;
+
                 case WorldEntityKind.Rest:
                     for (int i = 0; i < buffer.VisibleRest.Count; i++)
                     {
@@ -322,6 +516,16 @@ namespace Game.Simulation.Core
                         var danger = buffer.VisibleDanger[i];
                         if (danger.Id == entry.EntityId &&
                             DistanceSquared(danger.Position, entry.LastSeenPosition) <= ContradictionPositionToleranceSq)
+                            return true;
+                    }
+                    return false;
+
+                case WorldEntityKind.Peer:
+                    for (int i = 0; i < buffer.VisiblePeers.Count; i++)
+                    {
+                        var peer = buffer.VisiblePeers[i];
+                        if (peer.PeerId == entry.EntityId &&
+                            DistanceSquared(peer.Position, entry.LastSeenPosition) <= ContradictionPositionToleranceSq * 4.0d)
                             return true;
                     }
                     return false;

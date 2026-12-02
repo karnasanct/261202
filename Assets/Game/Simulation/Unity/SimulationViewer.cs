@@ -54,6 +54,7 @@ namespace Game.Simulation.Unity
             public Button Next;
             public Button MoveFood;
             public Button RemoveFood;
+            public Button DepleteFuel;
             public Button ReplenishFood;
             public Button ToggleDanger;
             public Button Apply;
@@ -72,11 +73,12 @@ namespace Game.Simulation.Unity
         private readonly Stopwatch frameClock = new Stopwatch();
         private readonly Stopwatch processingClock = new Stopwatch();
         private readonly Queue<string> events = new Queue<string>();
-        private readonly StringBuilder inspectorBuilder = new StringBuilder(512);
+        private readonly StringBuilder inspectorBuilder = new StringBuilder(768);
         private SimulationRuntime runtime;
         private TimeSpan previousFrame;
         private double lastTickMilliseconds;
         private bool hasRun;
+        private int lastReportedCompletedTrades;
 
         public WorldSnapshot Snapshot { get; private set; }
         public int? SelectedAgentId { get; private set; }
@@ -99,6 +101,7 @@ namespace Game.Simulation.Unity
             ui.Apply.onClick.AddListener(ApplyConfiguration);
             if (ui.MoveFood != null) ui.MoveFood.onClick.AddListener(MovePrimaryFood);
             if (ui.RemoveFood != null) ui.RemoveFood.onClick.AddListener(RemovePrimaryFood);
+            if (ui.DepleteFuel != null) ui.DepleteFuel.onClick.AddListener(DepletePrimaryFuel);
             if (ui.ReplenishFood != null) ui.ReplenishFood.onClick.AddListener(ReplenishAllFood);
             if (ui.ToggleDanger != null) ui.ToggleDanger.onClick.AddListener(TogglePrimaryDanger);
             ui.Plot.AgentClicked += SelectAgent;
@@ -127,6 +130,7 @@ namespace Game.Simulation.Unity
                 lastTickMilliseconds = processingClock.Elapsed.TotalMilliseconds / processed;
                 PublishSnapshot();
                 RefreshTelemetry();
+                ReportNewTrades();
             }
         }
 
@@ -170,6 +174,7 @@ namespace Game.Simulation.Unity
             PublishSnapshot();
             RefreshTelemetry();
             AddEvent("Single step");
+            ReportNewTrades();
         }
 
         private void ChangeSpeed(int speed)
@@ -225,11 +230,30 @@ namespace Game.Simulation.Unity
             }
         }
 
+        private void DepletePrimaryFuel()
+        {
+            for (int i = 0; i < Snapshot.FuelSources.Count; i++)
+            {
+                if (!Snapshot.FuelSources[i].IsDepleted)
+                {
+                    int id = Snapshot.FuelSources[i].Id;
+                    if (runtime.DepleteFuelSource(id))
+                    {
+                        PublishSnapshot();
+                        AddEvent(FormattableString.Invariant($"Depleted Fuel#{id}"));
+                        return;
+                    }
+                }
+            }
+
+            AddEvent("All fuel sources already depleted");
+        }
+
         private void ReplenishAllFood()
         {
             runtime.ReplenishAllFoodSources();
             PublishSnapshot();
-            AddEvent("Replenished food sources");
+            AddEvent("Replenished food & fuel sources");
         }
 
         private void TogglePrimaryDanger()
@@ -266,7 +290,7 @@ namespace Game.Simulation.Unity
 
         private void CreateWorld(int population, double width, double height, int seed)
         {
-            runtime = new SimulationRuntime(SimulationWorld.CreateAutonomous(
+            runtime = new SimulationRuntime(SimulationWorld.CreateResourceCirculation(
                 seed: seed, population: population, width: width, height: height));
             ResetPresentation();
         }
@@ -277,6 +301,7 @@ namespace Game.Simulation.Unity
             SelectedAgentId = null;
             hasRun = false;
             lastTickMilliseconds = 0;
+            lastReportedCompletedTrades = 0;
             ui.Validation.text = string.Empty;
 
             PublishSnapshot();
@@ -291,6 +316,28 @@ namespace Game.Simulation.Unity
             RefreshTelemetry();
             AddEvent("World reset / seed " + Snapshot.Seed.ToString(DisplayCulture));
         }
+
+        private void ReportNewTrades()
+        {
+            int completed = Snapshot.Ledger.CompletedTrades;
+            if (completed <= lastReportedCompletedTrades)
+                return;
+
+            lastReportedCompletedTrades = completed;
+            for (int i = Snapshot.RecentTrades.Count - 1; i >= 0; i--)
+            {
+                var t = Snapshot.RecentTrades[i];
+                if (t.Accepted)
+                {
+                    AddEvent(FormattableString.Invariant(
+                        $"Trade A{t.ProposerId}<->A{t.ResponderId}: {t.OfferedQuantity}{ShortRes(t.OfferedKind)}/{t.RequestedQuantity}{ShortRes(t.RequestedKind)}"));
+                    break;
+                }
+            }
+        }
+
+        private static string ShortRes(ResourceKind kind) =>
+            kind == ResourceKind.Food ? "F" : kind == ResourceKind.Fuel ? "W" : "?";
 
         private void ApplyConfiguration()
         {
@@ -329,7 +376,6 @@ namespace Game.Simulation.Unity
             if (count == 0)
                 return;
 
-            // The viewer's world only contains the initial roster, ordered by ID.
             int index = SelectedAgentId.HasValue ? SelectedAgentId.Value - 1 : direction > 0 ? -1 : 0;
             SelectAgent(Snapshot.Agents[(index + direction + count) % count].Id);
         }
@@ -354,24 +400,44 @@ namespace Game.Simulation.Unity
                 maxFood += Snapshot.FoodSources[i].MaxQuantity;
             }
 
+            int totalFuel = 0;
+            int maxFuel = 0;
+            for (int i = 0; i < Snapshot.FuelSources.Count; i++)
+            {
+                totalFuel += Snapshot.FuelSources[i].Quantity;
+                maxFuel += Snapshot.FuelSources[i].MaxQuantity;
+            }
+
+            int invFood = 0;
+            int invFuel = 0;
+            for (int i = 0; i < Snapshot.Agents.Count; i++)
+            {
+                invFood += Snapshot.Agents[i].Inventory.Food;
+                invFuel += Snapshot.Agents[i].Inventory.Fuel;
+            }
+
+            var ledger = Snapshot.Ledger;
             inspectorBuilder.Clear();
             inspectorBuilder.Append("World Truth: Food ").Append(Snapshot.FoodSources.Count)
                 .Append(" (").Append(totalFood.ToString("F0", DisplayCulture)).Append('/')
-                .Append(maxFood.ToString("F0", DisplayCulture)).Append(") | Rest ")
-                .Append(Snapshot.RestLocations.Count).Append(" | Danger ")
-                .Append(Snapshot.DangerSources.Count);
+                .Append(maxFood.ToString("F0", DisplayCulture)).Append(") | Fuel ")
+                .Append(Snapshot.FuelSources.Count).Append(" (").Append(totalFuel).Append('/').Append(maxFuel)
+                .Append(") | D ").Append(Snapshot.DangerSources.Count);
 
-            if (Snapshot.FoodSources.Count > 0)
+            inspectorBuilder.Append("\nInv F:").Append(invFood).Append(" W:").Append(invFuel)
+                .Append(" | Harv F:").Append(ledger.FoodHarvested.ToString("F0", DisplayCulture))
+                .Append(" W:").Append(ledger.FuelHarvested)
+                .Append(" | Cons F:").Append(ledger.FoodConsumed.ToString("F0", DisplayCulture))
+                .Append(" W:").Append(ledger.FuelConsumed);
+
+            inspectorBuilder.Append("\nTrades: ").Append(ledger.CompletedTrades).Append(" OK / ")
+                .Append(ledger.RefusedTrades).Append(" Refused");
+
+            if (Snapshot.RecentTrades.Count > 0)
             {
-                var f1 = Snapshot.FoodSources[0];
-                inspectorBuilder.Append("\nF").Append(f1.Id).Append(" @ (")
-                    .Append(f1.Position.X.ToString("F0", DisplayCulture)).Append(',')
-                    .Append(f1.Position.Y.ToString("F0", DisplayCulture)).Append(") q=")
-                    .Append(f1.Quantity.ToString("F0", DisplayCulture));
-            }
-            else
-            {
-                inspectorBuilder.Append("\nNo active food sources in world");
+                var last = Snapshot.RecentTrades[Snapshot.RecentTrades.Count - 1];
+                inspectorBuilder.Append(" | Last: A").Append(last.ProposerId).Append("->A").Append(last.ResponderId)
+                    .Append(' ').Append(last.Accepted ? "OK" : last.Reason.ToString());
             }
 
             ui.WorldTruth.text = inspectorBuilder.ToString();
@@ -387,7 +453,7 @@ namespace Game.Simulation.Unity
             {
                 ui.Selection.text = Snapshot.Agents.Count > 0 ? "No agent selected" : "No agents in this world";
                 if (ui.CognitionDetails != null)
-                    ui.CognitionDetails.text = "Select an agent to inspect needs, values, memory, and scores.";
+                    ui.CognitionDetails.text = "Select an agent to inspect inventory, needs, values, memory, offers, and scores.";
                 return;
             }
 
@@ -402,6 +468,12 @@ namespace Game.Simulation.Unity
             inspectorBuilder.Append("Reason: ").Append(agent.Decision.Reason)
                 .Append("  (range ").Append(agent.PerceptionRadius.ToString("F0", DisplayCulture)).Append(")\n");
 
+            inspectorBuilder.Append("Inventory: Food ").Append(agent.Inventory.Food)
+                .Append(" | Fuel ").Append(agent.Inventory.Fuel)
+                .Append(" / ").Append(agent.Inventory.Capacity)
+                .Append("  (Skill F:").Append(agent.Skills.FoodGatherEfficiency.ToString("F2", DisplayCulture))
+                .Append(" W:").Append(agent.Skills.FuelGatherEfficiency.ToString("F2", DisplayCulture)).Append(")\n");
+
             inspectorBuilder.Append("Needs:  H ").Append(agent.Needs.Hunger.ToString("F2", DisplayCulture))
                 .Append(" | F ").Append(agent.Needs.Fatigue.ToString("F2", DisplayCulture))
                 .Append(" | Safe ").Append(agent.Needs.PerceivedSafety.ToString("F2", DisplayCulture)).Append('\n');
@@ -412,7 +484,22 @@ namespace Game.Simulation.Unity
                 .Append(" | Cur ").Append(agent.Weights.Curiosity.ToString("F2", DisplayCulture))
                 .Append(" Risk ").Append(agent.Weights.RiskTolerance.ToString("F2", DisplayCulture)).Append('\n');
 
-            inspectorBuilder.Append("Scores: ");
+            inspectorBuilder.Append("Offer: ");
+            if (agent.ActiveOffer.IsValid)
+            {
+                inspectorBuilder.Append("Give ").Append(agent.ActiveOffer.OfferedQuantity)
+                    .Append(' ').Append(agent.ActiveOffer.OfferedKind)
+                    .Append(" for ").Append(agent.ActiveOffer.RequestedQuantity)
+                    .Append(' ').Append(agent.ActiveOffer.RequestedKind);
+            }
+            else
+            {
+                inspectorBuilder.Append("none");
+            }
+            if (agent.LastTradeReason != TradeOutcomeReason.None)
+                inspectorBuilder.Append(" | Last: ").Append(agent.LastTradeReason);
+
+            inspectorBuilder.Append("\nScores: ");
             if (agent.Decision.ScoreCount == 0)
             {
                 inspectorBuilder.Append("none yet");
@@ -443,12 +530,14 @@ namespace Game.Simulation.Unity
                 {
                     if (i > 0) inspectorBuilder.Append("; ");
                     var m = mems[i];
-                    long age = Math.Max(0, Snapshot.Tick - m.LastObservedTick);
-                    inspectorBuilder.Append(m.Kind == WorldEntityKind.Food ? "F" : m.Kind == WorldEntityKind.Rest ? "R" : "D")
-                        .Append(m.EntityId).Append("@(")
+                    string tag = m.Kind == WorldEntityKind.Food ? "F"
+                        : m.Kind == WorldEntityKind.Fuel ? "W"
+                        : m.Kind == WorldEntityKind.Rest ? "R"
+                        : m.Kind == WorldEntityKind.Peer ? "P" : "D";
+                    inspectorBuilder.Append(tag).Append(m.EntityId).Append("@(")
                         .Append(m.LastSeenPosition.X.ToString("F0", DisplayCulture)).Append(',')
                         .Append(m.LastSeenPosition.Y.ToString("F0", DisplayCulture)).Append(") c")
-                        .Append(m.Confidence.ToString("F2", DisplayCulture)).Append(" a").Append(age);
+                        .Append(m.Confidence.ToString("F2", DisplayCulture));
                 }
             }
 

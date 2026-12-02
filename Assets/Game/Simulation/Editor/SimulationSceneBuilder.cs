@@ -25,6 +25,7 @@ namespace Game.Simulation.Editor
         private static readonly Color Teal = new Color32(102, 220, 198, 255);
         private static readonly Color Amber = new Color32(255, 199, 112, 255);
         private static readonly Color Green = new Color32(118, 214, 114, 255);
+        private static readonly Color Orange = new Color32(236, 152, 74, 255);
         private static readonly Color Blue = new Color32(98, 178, 238, 255);
         private static readonly Color Red = new Color32(238, 92, 88, 255);
 
@@ -110,8 +111,8 @@ namespace Game.Simulation.Editor
 
             private void BuildHeader(RectTransform parent, SimulationViewer.Bindings ui)
             {
-                Text(Top(parent, "Title", 0, 36), "World Simulation — R2 Cognition", 30, Ink, FontStyles.Bold);
-                Text(Top(parent, "Subtitle", 36, 18), "10 logical ticks/s · Autonomous perception, memory & utility decisions", 14, Muted);
+                Text(Top(parent, "Title", 0, 36), "World Simulation — R3 Resource Circulation", 28, Ink, FontStyles.Bold);
+                Text(Top(parent, "Subtitle", 36, 18), "10 logical ticks/s · Autonomous production, inventory, voluntary barter & risk-aware cognition", 14, Muted);
 
                 var state = Place(parent, "Playback Status", Vector2.one, Vector2.one,
                     new Vector2(-126, -44), new Vector2(0, -8));
@@ -147,20 +148,22 @@ namespace Game.Simulation.Editor
                 ui.Plot = plot.gameObject.AddComponent<AgentPlot>();
 
                 ui.Dimensions = Text(Place(map, "Bounds", Vector2.zero, Vector2.right,
-                    new Vector2(16, 12), new Vector2(-430, 36)), "", 14, Muted);
+                    new Vector2(16, 12), new Vector2(-478, 36)), "", 14, Muted);
 
                 Text(Place(map, "Agent Legend", Vector2.right, Vector2.right,
-                    new Vector2(-420, 12), new Vector2(-362, 36)), "Agent", 14, Teal, FontStyles.Bold);
+                    new Vector2(-468, 12), new Vector2(-412, 36)), "Agent", 13.5f, Teal, FontStyles.Bold);
                 Text(Place(map, "Selection Legend", Vector2.right, Vector2.right,
-                    new Vector2(-356, 12), new Vector2(-282, 36)), "Selected", 14, Amber, FontStyles.Bold);
+                    new Vector2(-406, 12), new Vector2(-334, 36)), "Selected", 13.5f, Amber, FontStyles.Bold);
                 Text(Place(map, "Food Legend", Vector2.right, Vector2.right,
-                    new Vector2(-272, 12), new Vector2(-224, 36)), "Food", 14, Green, FontStyles.Bold);
+                    new Vector2(-326, 12), new Vector2(-280, 36)), "Food", 13.5f, Green, FontStyles.Bold);
+                Text(Place(map, "Fuel Legend", Vector2.right, Vector2.right,
+                    new Vector2(-274, 12), new Vector2(-232, 36)), "Fuel", 13.5f, Orange, FontStyles.Bold);
                 Text(Place(map, "Rest Legend", Vector2.right, Vector2.right,
-                    new Vector2(-216, 12), new Vector2(-172, 36)), "Rest", 14, Blue, FontStyles.Bold);
+                    new Vector2(-224, 12), new Vector2(-180, 36)), "Rest", 13.5f, Blue, FontStyles.Bold);
                 Text(Place(map, "Danger Legend", Vector2.right, Vector2.right,
-                    new Vector2(-164, 12), new Vector2(-100, 36)), "Danger", 14, Red, FontStyles.Bold);
+                    new Vector2(-172, 12), new Vector2(-108, 36)), "Danger", 13.5f, Red, FontStyles.Bold);
                 Text(Place(map, "Memory Legend", Vector2.right, Vector2.right,
-                    new Vector2(-92, 12), new Vector2(-12, 36)), "+Memory", 14, Amber, FontStyles.Bold);
+                    new Vector2(-100, 12), new Vector2(-12, 36)), "+Memory", 13.5f, Amber, FontStyles.Bold);
             }
 
             private void BuildSidebar(RectTransform sidebar, SimulationViewer.Bindings ui)
@@ -177,51 +180,52 @@ namespace Game.Simulation.Editor
                 ui.Speed2 = MakeButton(Cell(row, 1, 3, "Speed 2 Button"), "2x", out ui.Speed2Label);
                 ui.Speed5 = MakeButton(Cell(row, 2, 3, "Speed 5 Button"), "5x", out ui.Speed5Label);
 
-                // Agent inspection (top: 112..294)
-                Divider(sidebar, 110);
-                Section(sidebar, 116, "Agent inspection");
-                ui.Selection = Text(Top(sidebar, "Selected Agent", 142, 24, 14), "No agent selected", 15, Amber, FontStyles.Bold);
-                ui.CognitionDetails = Text(Top(sidebar, "Cognition Details", 168, 88, 14),
-                    "Select an agent to inspect needs, values, memory, and scores.", 12.5f, Ink);
+                // Agent inspection (top: 106..308)
+                Divider(sidebar, 106);
+                Section(sidebar, 110, "Agent inspection");
+                ui.Selection = Text(Top(sidebar, "Selected Agent", 134, 22, 14), "No agent selected", 14.5f, Amber, FontStyles.Bold);
+                ui.CognitionDetails = Text(Top(sidebar, "Cognition Details", 158, 114, 14),
+                    "Select an agent to inspect inventory, needs, values, memory, offers, and scores.", 11.5f, Ink);
                 ui.CognitionDetails.alignment = TextAlignmentOptions.TopLeft;
                 ui.CognitionDetails.textWrappingMode = TextWrappingModes.Normal;
 
-                row = Top(sidebar, "Selection Controls", 260, 28, 14);
+                row = Top(sidebar, "Selection Controls", 276, 26, 14);
                 ui.Previous = MakeButton(Cell(row, 0, 2, "Previous Agent Button"), "Previous", out _);
                 ui.Next = MakeButton(Cell(row, 1, 2, "Next Agent Button"), "Next", out _);
 
-                // World truth & interventions (top: 296..412)
-                Divider(sidebar, 296);
-                Section(sidebar, 302, "World state & interventions");
-                ui.WorldTruth = Text(Top(sidebar, "World Truth", 328, 34, 14), "", 12.5f, Green);
+                // World truth & interventions (top: 308..438)
+                Divider(sidebar, 308);
+                Section(sidebar, 312, "World ledger & interventions");
+                ui.WorldTruth = Text(Top(sidebar, "World Truth", 336, 46, 14), "", 11.5f, Green);
                 ui.WorldTruth.alignment = TextAlignmentOptions.TopLeft;
                 ui.WorldTruth.textWrappingMode = TextWrappingModes.Normal;
 
-                row = Top(sidebar, "Food Interventions", 364, 28, 14);
-                ui.MoveFood = MakeButton(Cell(row, 0, 2, "Move Food Button"), "Move Food 1", out _);
-                ui.RemoveFood = MakeButton(Cell(row, 1, 2, "Remove Food Button"), "Remove Food 1", out _);
+                row = Top(sidebar, "Food Interventions", 386, 26, 14);
+                ui.MoveFood = MakeButton(Cell(row, 0, 3, "Move Food Button"), "Move Food", out _);
+                ui.RemoveFood = MakeButton(Cell(row, 1, 3, "Remove Food Button"), "Rem Food", out _);
+                ui.DepleteFuel = MakeButton(Cell(row, 2, 3, "Deplete Fuel Button"), "Depl Fuel", out _);
 
-                row = Top(sidebar, "Scenario Interventions", 398, 28, 14);
-                ui.ReplenishFood = MakeButton(Cell(row, 0, 2, "Replenish Food Button"), "Replenish", out _);
+                row = Top(sidebar, "Scenario Interventions", 416, 26, 14);
+                ui.ReplenishFood = MakeButton(Cell(row, 0, 2, "Replenish Food Button"), "Replenish All", out _);
                 ui.ToggleDanger = MakeButton(Cell(row, 1, 2, "Toggle Danger Button"), "Place Danger", out ui.ToggleDangerLabel);
 
-                // World settings (top: 434..604)
-                Divider(sidebar, 434);
-                Section(sidebar, 440, "World settings");
-                row = Top(sidebar, "Population and Seed", 466, 46, 14);
+                // World settings (top: 448..618)
+                Divider(sidebar, 448);
+                Section(sidebar, 452, "World settings");
+                row = Top(sidebar, "Population and Seed", 476, 44, 14);
                 ui.PopulationField = MakeField(Cell(row, 0, 2, "Population"), "Population", "8", false);
                 ui.SeedField = MakeField(Cell(row, 1, 2, "Seed"), "Seed", "42", false);
-                row = Top(sidebar, "Dimensions", 516, 46, 14);
+                row = Top(sidebar, "Dimensions", 524, 44, 14);
                 ui.WidthField = MakeField(Cell(row, 0, 2, "Width"), "Width", "100", true);
                 ui.HeightField = MakeField(Cell(row, 1, 2, "Height"), "Height", "100", true);
-                ui.Apply = MakeButton(Top(sidebar, "Apply Settings Button", 568, 30, 14), "Apply & reset", out _);
-                ui.Validation = Text(Top(sidebar, "Validation", 600, 22, 14), "", 12.5f, Amber);
+                ui.Apply = MakeButton(Top(sidebar, "Apply Settings Button", 574, 28, 14), "Apply & reset", out _);
+                ui.Validation = Text(Top(sidebar, "Validation", 604, 20, 14), "", 12, Amber);
                 ui.Validation.textWrappingMode = TextWrappingModes.Normal;
 
-                // Recent events (top: 626..730)
-                Divider(sidebar, 626);
+                // Recent events (top: 628..732)
+                Divider(sidebar, 628);
                 Section(sidebar, 632, "Recent events");
-                ui.Events = Text(Top(sidebar, "Event Log", 658, 86, 14), "", 12.5f, Muted);
+                ui.Events = Text(Top(sidebar, "Event Log", 656, 84, 14), "", 11.5f, Muted);
                 ui.Events.alignment = TextAlignmentOptions.TopLeft;
             }
 

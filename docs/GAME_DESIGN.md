@@ -17,3 +17,7 @@
 ## Deferred
 
 Social interaction, resource circulation/economy, long-term goals, full emotions/values evolution, occlusion/line-of-sight/pathfinding, injury/death, combat, save/load, 3D gameplay, DOTS, and LLM/AI API integration remain deferred.
+
+## R3 research scenario
+
+Agents gather finite food and fuel, consume owned goods, and may voluntarily exchange them based on local knowledge and individual needs. Advertised quantities are fixed at 1:1 for this prototype. Source depletion can cause scarcity. Debug replenishment is logged separately. No currency is used.

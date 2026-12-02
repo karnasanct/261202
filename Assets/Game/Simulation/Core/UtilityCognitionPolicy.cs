@@ -20,30 +20,78 @@ namespace Game.Simulation.Core
     {
         public const double DefaultMoveSpeedPerTick = 1.6d;
         public const double DefaultInteractionRange = 3.0d;
+        public const double DefaultBarterInteractionRange = 6.0d;
         public const int DefaultCommitmentTicks = 8;
+        public const double MinTradeGainThreshold = 0.05d;
+
         private const double CommitmentBonus = 0.12d;
         private const double FleeCommitmentBonus = 0.22d;
         private const double ScoreEpsilon = 1e-9d;
 
         public double MoveSpeedPerTick { get; }
         public double InteractionRange { get; }
+        public double BarterInteractionRange { get; }
         public int CommitmentTicks { get; }
+        public bool EnableResourceCirculation { get; }
 
         public UtilityCognitionPolicy(
             double moveSpeedPerTick = DefaultMoveSpeedPerTick,
             double interactionRange = DefaultInteractionRange,
-            int commitmentTicks = DefaultCommitmentTicks)
+            int commitmentTicks = DefaultCommitmentTicks,
+            bool enableResourceCirculation = false,
+            double barterInteractionRange = DefaultBarterInteractionRange)
         {
             if (!double.IsFinite(moveSpeedPerTick) || moveSpeedPerTick <= 0d)
                 throw new ArgumentOutOfRangeException(nameof(moveSpeedPerTick));
             if (!double.IsFinite(interactionRange) || interactionRange <= 0d)
                 throw new ArgumentOutOfRangeException(nameof(interactionRange));
+            if (!double.IsFinite(barterInteractionRange) || barterInteractionRange <= 0d)
+                throw new ArgumentOutOfRangeException(nameof(barterInteractionRange));
             if (commitmentTicks < 0)
                 throw new ArgumentOutOfRangeException(nameof(commitmentTicks));
 
             MoveSpeedPerTick = moveSpeedPerTick;
             InteractionRange = interactionRange;
+            BarterInteractionRange = barterInteractionRange;
             CommitmentTicks = commitmentTicks;
+            EnableResourceCirculation = enableResourceCirculation;
+        }
+
+        public static double EvaluateInventoryUtility(AgentState self, int foodQty, int fuelQty)
+        {
+            double foodVal = (0.45d + 1.35d * self.Needs.Hunger) * self.Weights.HungerWeight * DiminishingCurve(foodQty);
+            double fuelVal = (0.35d + 1.15d * self.Needs.Fatigue) * self.Weights.FatigueWeight * DiminishingCurve(fuelQty);
+            return foodVal + fuelVal;
+        }
+
+        public static double EvaluateOfferNetUtility(
+            AgentState self,
+            ResourceKind giveKind,
+            int giveQty,
+            ResourceKind receiveKind,
+            int receiveQty)
+        {
+            if (!self.Inventory.CanSwap(giveKind, giveQty, receiveKind, receiveQty))
+                return double.NegativeInfinity;
+
+            double before = EvaluateInventoryUtility(self, self.Inventory.Food, self.Inventory.Fuel);
+            var afterInv = self.Inventory.WithSwap(giveKind, giveQty, receiveKind, receiveQty);
+            double after = EvaluateInventoryUtility(self, afterInv.Food, afterInv.Fuel);
+            return after - before;
+        }
+
+        private static double DiminishingCurve(int quantity)
+        {
+            if (quantity <= 0) return 0d;
+            switch (quantity)
+            {
+                case 1: return 1.00d;
+                case 2: return 1.65d;
+                case 3: return 2.10d;
+                case 4: return 2.40d;
+                case 5: return 2.60d;
+                default: return 2.60d + (quantity - 5) * 0.10d;
+            }
         }
 
         public AgentIntent Decide(
@@ -65,6 +113,7 @@ namespace Game.Simulation.Core
             WorldPosition winningTargetPos = self.Position;
             ActionScore winner = default;
             bool hasWinner = false;
+            long winningOfferId = 0;
 
             var prevAction = self.Decision.Action;
             var prevTargetId = self.Decision.TargetEntityId;
@@ -130,15 +179,28 @@ namespace Game.Simulation.Core
                 double effectiveScore = fleeScore + (wasFleeing ? FleeCommitmentBonus : 0d);
                 var candidate = new ActionScore(AgentActionType.Flee, bestDangerId, effectiveScore, reason);
                 WorldPosition fleeTarget = ComputeFleeTarget(self.Position, bestDangerPos, bounds, worldSeed, self.Id, nextTick);
-                ConsiderCandidate(candidate, true, fleeTarget, ref top1, ref top2, ref top3, ref scoreCount,
-                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+                ConsiderCandidate(candidate, true, fleeTarget, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
             }
 
-            // --- 2. Evaluate Eat (visible food within interaction range) ---
+            // --- 2. Evaluate EatFromInventory (R3: consume carried food anywhere) ---
+            if (EnableResourceCirculation && self.Inventory.Food >= 1 && self.Needs.Hunger >= 0.35d)
+            {
+                double score = self.Needs.Hunger * self.Weights.HungerWeight * 1.52d;
+                var candidate = new ActionScore(AgentActionType.EatFromInventory, 0, score, DecisionReason.EatingOwnedFood);
+                ConsiderCandidate(candidate, false, self.Position, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
+            }
+
+            // --- 3. Evaluate Eat / GatherFood at visible food source within interaction range ---
             double interactionRangeSq = InteractionRange * InteractionRange;
             int bestEatId = 0;
             WorldPosition bestEatPos = default;
             double bestEatScore = double.NegativeInfinity;
+
+            int bestGatherFoodId = 0;
+            WorldPosition bestGatherFoodPos = default;
+            double bestGatherFoodScore = double.NegativeInfinity;
 
             for (int i = 0; i < observation.VisibleFood.Count; i++)
             {
@@ -149,26 +211,58 @@ namespace Game.Simulation.Core
                     continue;
 
                 double dangerPenalty = EvaluateLocalDangerPenalty(food.Position, self.Weights, observation, memory);
-                double score = self.Needs.Hunger * self.Weights.HungerWeight * 1.40d - dangerPenalty;
-                if (score > bestEatScore || (Math.Abs(score - bestEatScore) <= ScoreEpsilon && food.Id < bestEatId))
+
+                if (!EnableResourceCirculation)
                 {
-                    bestEatScore = score;
-                    bestEatId = food.Id;
-                    bestEatPos = food.Position;
+                    double score = self.Needs.Hunger * self.Weights.HungerWeight * 1.40d - dangerPenalty;
+                    if (score > bestEatScore || (Math.Abs(score - bestEatScore) <= ScoreEpsilon && food.Id < bestEatId))
+                    {
+                        bestEatScore = score;
+                        bestEatId = food.Id;
+                        bestEatPos = food.Position;
+                    }
+                }
+                else if (self.Inventory.RemainingCapacity >= 1 && food.Quantity >= 1.0d)
+                {
+                    int yield = Math.Min(self.Skills.FoodHarvestYield, Math.Min(self.Inventory.RemainingCapacity, (int)Math.Floor(food.Quantity)));
+                    if (yield <= 0)
+                        continue;
+
+                    double marginal = EvaluateInventoryUtility(self, self.Inventory.Food + yield, self.Inventory.Fuel) -
+                                      EvaluateInventoryUtility(self, self.Inventory.Food, self.Inventory.Fuel);
+                    double skillBonus = self.Skills.FoodGatherEfficiency * 0.22d;
+                    double surplusTradeDrive = (self.Inventory.Fuel == 0 && self.Inventory.Food < 4) ? 0.18d : 0d;
+                    double score = marginal * 0.72d + skillBonus + surplusTradeDrive - dangerPenalty;
+                    if (score > bestGatherFoodScore || (Math.Abs(score - bestGatherFoodScore) <= ScoreEpsilon && food.Id < bestGatherFoodId))
+                    {
+                        bestGatherFoodScore = score;
+                        bestGatherFoodId = food.Id;
+                        bestGatherFoodPos = food.Position;
+                    }
                 }
             }
 
-            if (bestEatId != 0 && self.Needs.Hunger > 0.05d)
+            if (!EnableResourceCirculation && bestEatId != 0 && self.Needs.Hunger > 0.05d)
             {
                 bool committed = !hasUrgentThreat && prevAction == AgentActionType.Eat && prevTargetId == bestEatId && prevCommit > 0;
                 double effectiveScore = bestEatScore + (committed ? CommitmentBonus : 0d);
                 var candidate = new ActionScore(AgentActionType.Eat, bestEatId, effectiveScore,
                     committed ? DecisionReason.CommittedAction : DecisionReason.EatingAtFoodSource);
-                ConsiderCandidate(candidate, true, bestEatPos, ref top1, ref top2, ref top3, ref scoreCount,
-                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+                ConsiderCandidate(candidate, true, bestEatPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
             }
 
-            // --- 3. Evaluate SeekFood (remembered food with LastKnownValue > 0) ---
+            if (EnableResourceCirculation && bestGatherFoodId != 0 && self.Inventory.Food < 6)
+            {
+                bool committed = !hasUrgentThreat && prevAction == AgentActionType.GatherFood && prevTargetId == bestGatherFoodId && prevCommit > 0;
+                double effectiveScore = bestGatherFoodScore + (committed ? CommitmentBonus : 0d);
+                var candidate = new ActionScore(AgentActionType.GatherFood, bestGatherFoodId, effectiveScore,
+                    committed ? DecisionReason.CommittedAction : DecisionReason.GatheringFoodForStock);
+                ConsiderCandidate(candidate, true, bestGatherFoodPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
+            }
+
+            // --- 4. Evaluate SeekFood (remembered food with LastKnownValue > 0) ---
             bool hasKnownFood = false;
             int bestSeekFoodId = 0;
             WorldPosition bestSeekFoodPos = default;
@@ -179,16 +273,32 @@ namespace Game.Simulation.Core
                 var entry = memory[i];
                 if (entry.Kind != WorldEntityKind.Food || entry.LastKnownValue <= 1e-6d)
                     continue;
+                if (EnableResourceCirculation && entry.LastKnownValue < 1.0d)
+                    continue;
 
                 hasKnownFood = true;
                 double dist = PerceptionSystem.Distance(self.Position, entry.LastSeenPosition);
-                if (dist <= InteractionRange && bestEatId == entry.EntityId)
+                if (dist <= InteractionRange && (bestEatId == entry.EntityId || bestGatherFoodId == entry.EntityId))
                     continue;
 
                 double distFactor = 1.0d / (1.0d + dist / 45.0d);
                 double dangerPenalty = EvaluateMovementDangerPenalty(
                     self.Position, entry.LastSeenPosition, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
-                double score = self.Needs.Hunger * self.Weights.HungerWeight * entry.Confidence * (0.65d + 0.55d * distFactor) - dangerPenalty;
+
+                double score;
+                if (!EnableResourceCirculation)
+                {
+                    score = self.Needs.Hunger * self.Weights.HungerWeight * entry.Confidence * (0.65d + 0.55d * distFactor) - dangerPenalty;
+                }
+                else
+                {
+                    if (self.Inventory.RemainingCapacity < 1 || self.Inventory.Food >= 5)
+                        continue;
+
+                    double foodNeedDrive = Math.Max(self.Needs.Hunger * self.Weights.HungerWeight,
+                        (self.Inventory.Food == 0 ? 0.65d : 0.35d) * self.Skills.FoodGatherEfficiency);
+                    score = foodNeedDrive * entry.Confidence * (0.55d + 0.55d * distFactor) - dangerPenalty;
+                }
 
                 if (score > bestSeekFoodScore || (Math.Abs(score - bestSeekFoodScore) <= ScoreEpsilon && entry.EntityId < bestSeekFoodId))
                 {
@@ -198,17 +308,107 @@ namespace Game.Simulation.Core
                 }
             }
 
-            if (bestSeekFoodId != 0 && self.Needs.Hunger > 0.08d)
+            bool wantSeekFood = bestSeekFoodId != 0 &&
+                (!EnableResourceCirculation ? self.Needs.Hunger > 0.08d : (self.Inventory.Food < 5 && self.Inventory.RemainingCapacity > 0));
+            if (wantSeekFood)
             {
                 bool committed = !hasUrgentThreat && prevAction == AgentActionType.SeekFood && prevTargetId == bestSeekFoodId && prevCommit > 0;
                 double effectiveScore = bestSeekFoodScore + (committed ? CommitmentBonus : 0d);
                 var candidate = new ActionScore(AgentActionType.SeekFood, bestSeekFoodId, effectiveScore,
                     committed ? DecisionReason.CommittedAction : DecisionReason.HungrySeekingKnownFood);
-                ConsiderCandidate(candidate, true, bestSeekFoodPos, ref top1, ref top2, ref top3, ref scoreCount,
-                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+                ConsiderCandidate(candidate, true, bestSeekFoodPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
             }
 
-            // --- 4. Evaluate Rest (visible rest location within its radius) ---
+            // --- 5. Evaluate GatherFuel & SeekFuel (R3 only) ---
+            bool hasKnownFuel = false;
+            if (EnableResourceCirculation)
+            {
+                int bestGatherFuelId = 0;
+                WorldPosition bestGatherFuelPos = default;
+                double bestGatherFuelScore = double.NegativeInfinity;
+
+                for (int i = 0; i < observation.VisibleFuel.Count; i++)
+                {
+                    var fuel = observation.VisibleFuel[i];
+                    if (fuel.IsDepleted || self.Inventory.RemainingCapacity < 1)
+                        continue;
+                    if (PerceptionSystem.DistanceSquared(self.Position, fuel.Position) > interactionRangeSq)
+                        continue;
+
+                    int yield = Math.Min(self.Skills.FuelHarvestYield, Math.Min(self.Inventory.RemainingCapacity, fuel.Quantity));
+                    if (yield <= 0)
+                        continue;
+
+                    double dangerPenalty = EvaluateLocalDangerPenalty(fuel.Position, self.Weights, observation, memory);
+                    double marginal = EvaluateInventoryUtility(self, self.Inventory.Food, self.Inventory.Fuel + yield) -
+                                      EvaluateInventoryUtility(self, self.Inventory.Food, self.Inventory.Fuel);
+                    double skillBonus = self.Skills.FuelGatherEfficiency * 0.22d;
+                    double surplusTradeDrive = (self.Inventory.Food == 0 && self.Inventory.Fuel < 4) ? 0.18d : 0d;
+                    double score = marginal * 0.72d + skillBonus + surplusTradeDrive - dangerPenalty;
+
+                    if (score > bestGatherFuelScore || (Math.Abs(score - bestGatherFuelScore) <= ScoreEpsilon && fuel.Id < bestGatherFuelId))
+                    {
+                        bestGatherFuelScore = score;
+                        bestGatherFuelId = fuel.Id;
+                        bestGatherFuelPos = fuel.Position;
+                    }
+                }
+
+                if (bestGatherFuelId != 0 && self.Inventory.Fuel < 6)
+                {
+                    bool committed = !hasUrgentThreat && prevAction == AgentActionType.GatherFuel && prevTargetId == bestGatherFuelId && prevCommit > 0;
+                    double effectiveScore = bestGatherFuelScore + (committed ? CommitmentBonus : 0d);
+                    var candidate = new ActionScore(AgentActionType.GatherFuel, bestGatherFuelId, effectiveScore,
+                        committed ? DecisionReason.CommittedAction : DecisionReason.GatheringFuelForStock);
+                    ConsiderCandidate(candidate, true, bestGatherFuelPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                        ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
+                }
+
+                int bestSeekFuelId = 0;
+                WorldPosition bestSeekFuelPos = default;
+                double bestSeekFuelScore = double.NegativeInfinity;
+
+                for (int i = 0; i < memory.Count; i++)
+                {
+                    var entry = memory[i];
+                    if (entry.Kind != WorldEntityKind.Fuel || entry.LastKnownValue < 1.0d)
+                        continue;
+
+                    hasKnownFuel = true;
+                    double dist = PerceptionSystem.Distance(self.Position, entry.LastSeenPosition);
+                    if (dist <= InteractionRange && bestGatherFuelId == entry.EntityId)
+                        continue;
+                    if (self.Inventory.RemainingCapacity < 1 || self.Inventory.Fuel >= 5)
+                        continue;
+
+                    double distFactor = 1.0d / (1.0d + dist / 45.0d);
+                    double dangerPenalty = EvaluateMovementDangerPenalty(
+                        self.Position, entry.LastSeenPosition, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
+                    double fuelNeedDrive = Math.Max(self.Needs.Fatigue * self.Weights.FatigueWeight * 0.90d,
+                        (self.Inventory.Fuel == 0 ? 0.58d : 0.30d) * self.Skills.FuelGatherEfficiency);
+                    double score = fuelNeedDrive * entry.Confidence * (0.52d + 0.52d * distFactor) - dangerPenalty;
+
+                    if (score > bestSeekFuelScore || (Math.Abs(score - bestSeekFuelScore) <= ScoreEpsilon && entry.EntityId < bestSeekFuelId))
+                    {
+                        bestSeekFuelScore = score;
+                        bestSeekFuelId = entry.EntityId;
+                        bestSeekFuelPos = entry.LastSeenPosition;
+                    }
+                }
+
+                if (bestSeekFuelId != 0 && self.Inventory.Fuel < 5 && self.Inventory.RemainingCapacity > 0)
+                {
+                    bool committed = !hasUrgentThreat && prevAction == AgentActionType.SeekFuel && prevTargetId == bestSeekFuelId && prevCommit > 0;
+                    double effectiveScore = bestSeekFuelScore + (committed ? CommitmentBonus : 0d);
+                    var candidate = new ActionScore(AgentActionType.SeekFuel, bestSeekFuelId, effectiveScore,
+                        committed ? DecisionReason.CommittedAction : DecisionReason.SeekingFuelSource);
+                    ConsiderCandidate(candidate, true, bestSeekFuelPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                        ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
+                }
+            }
+
+            // --- 6. Evaluate Rest (visible rest location within its radius) ---
             int bestRestId = 0;
             WorldPosition bestRestPos = default;
             double bestRestScore = double.NegativeInfinity;
@@ -220,7 +420,8 @@ namespace Game.Simulation.Core
                     continue;
 
                 double dangerPenalty = EvaluateLocalDangerPenalty(rest.Position, self.Weights, observation, memory);
-                double score = self.Needs.Fatigue * self.Weights.FatigueWeight * 1.32d - dangerPenalty;
+                double fuelBonus = EnableResourceCirculation && self.Inventory.Fuel >= 1 && self.Needs.Fatigue >= 0.35d ? 0.25d : 0d;
+                double score = self.Needs.Fatigue * self.Weights.FatigueWeight * 1.32d + fuelBonus - dangerPenalty;
                 if (score > bestRestScore || (Math.Abs(score - bestRestScore) <= ScoreEpsilon && rest.Id < bestRestId))
                 {
                     bestRestScore = score;
@@ -235,11 +436,11 @@ namespace Game.Simulation.Core
                 double effectiveScore = bestRestScore + (committed ? CommitmentBonus : 0d);
                 var candidate = new ActionScore(AgentActionType.Rest, bestRestId, effectiveScore,
                     committed ? DecisionReason.CommittedAction : DecisionReason.RestingAtLocation);
-                ConsiderCandidate(candidate, true, bestRestPos, ref top1, ref top2, ref top3, ref scoreCount,
-                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+                ConsiderCandidate(candidate, true, bestRestPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
             }
 
-            // --- 5. Evaluate SeekRest (remembered rest location) ---
+            // --- 7. Evaluate SeekRest (remembered rest location) ---
             bool hasKnownRest = false;
             int bestSeekRestId = 0;
             WorldPosition bestSeekRestPos = default;
@@ -259,7 +460,8 @@ namespace Game.Simulation.Core
                 double distFactor = 1.0d / (1.0d + dist / 45.0d);
                 double dangerPenalty = EvaluateMovementDangerPenalty(
                     self.Position, entry.LastSeenPosition, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
-                double score = self.Needs.Fatigue * self.Weights.FatigueWeight * entry.Confidence * (0.60d + 0.55d * distFactor) - dangerPenalty;
+                double fuelBoost = EnableResourceCirculation && self.Inventory.Fuel >= 1 ? 0.14d : 0d;
+                double score = self.Needs.Fatigue * self.Weights.FatigueWeight * entry.Confidence * (0.60d + 0.55d * distFactor) + fuelBoost - dangerPenalty;
 
                 if (score > bestSeekRestScore || (Math.Abs(score - bestSeekRestScore) <= ScoreEpsilon && entry.EntityId < bestSeekRestId))
                 {
@@ -275,20 +477,115 @@ namespace Game.Simulation.Core
                 double effectiveScore = bestSeekRestScore + (committed ? CommitmentBonus : 0d);
                 var candidate = new ActionScore(AgentActionType.SeekRest, bestSeekRestId, effectiveScore,
                     committed ? DecisionReason.CommittedAction : DecisionReason.TiredSeekingKnownRest);
-                ConsiderCandidate(candidate, true, bestSeekRestPos, ref top1, ref top2, ref top3, ref scoreCount,
-                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+                ConsiderCandidate(candidate, true, bestSeekRestPos, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                    ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
             }
 
-            // --- 6. Evaluate Explore (always feasible) ---
+            // --- 8. Evaluate Voluntary Barter (Trade & ApproachPeer, R3 only, local perception only) ---
+            long refusedOfferId = 0;
+            int refusedPeerId = 0;
+
+            if (EnableResourceCirculation && self.TradeCooldownTicks == 0)
+            {
+                double barterRangeSq = BarterInteractionRange * BarterInteractionRange;
+                int bestTradePeerId = 0;
+                long bestTradeOfferId = 0;
+                WorldPosition bestTradePos = default;
+                double bestTradeScore = double.NegativeInfinity;
+
+                int bestApproachPeerId = 0;
+                long bestApproachOfferId = 0;
+                WorldPosition bestApproachPos = default;
+                double bestApproachScore = double.NegativeInfinity;
+
+                for (int i = 0; i < observation.VisiblePeers.Count; i++)
+                {
+                    var peer = observation.VisiblePeers[i];
+                    if (!peer.HasOffer || peer.PeerId == self.Id)
+                        continue;
+
+                    var offer = peer.AdvertisedOffer;
+                    if (offer.IsExpiredAt(nextTick))
+                        continue;
+
+                    double distSq = PerceptionSystem.DistanceSquared(self.Position, peer.Position);
+                    double netGain = EvaluateOfferNetUtility(
+                        self, offer.RequestedKind, offer.RequestedQuantity, offer.OfferedKind, offer.OfferedQuantity);
+
+                    if (netGain <= MinTradeGainThreshold)
+                    {
+                        // Voluntarily refuse unsuitable local offer within interaction range.
+                        if (distSq <= barterRangeSq && refusedOfferId == 0 &&
+                            self.Inventory.GetQuantity(offer.RequestedKind) >= offer.RequestedQuantity)
+                        {
+                            refusedOfferId = offer.OfferId;
+                            refusedPeerId = peer.PeerId;
+                        }
+                        continue;
+                    }
+
+                    if (distSq <= barterRangeSq)
+                    {
+                        double dangerPenalty = EvaluateLocalDangerPenalty(peer.Position, self.Weights, observation, memory);
+                        double score = netGain * 1.65d + 0.35d - dangerPenalty;
+                        if (score > bestTradeScore || (Math.Abs(score - bestTradeScore) <= ScoreEpsilon && peer.PeerId < bestTradePeerId))
+                        {
+                            bestTradeScore = score;
+                            bestTradePeerId = peer.PeerId;
+                            bestTradeOfferId = offer.OfferId;
+                            bestTradePos = peer.Position;
+                        }
+                    }
+                    else
+                    {
+                        double dist = Math.Sqrt(distSq);
+                        double distFactor = 1.0d / (1.0d + dist / 24.0d);
+                        double dangerPenalty = EvaluateMovementDangerPenalty(
+                            self.Position, peer.Position, MoveSpeedPerTick, bounds, self.Weights, observation, memory);
+                        double score = (netGain * 1.35d + 0.25d) * distFactor - dangerPenalty;
+                        if (score > bestApproachScore || (Math.Abs(score - bestApproachScore) <= ScoreEpsilon && peer.PeerId < bestApproachPeerId))
+                        {
+                            bestApproachScore = score;
+                            bestApproachPeerId = peer.PeerId;
+                            bestApproachOfferId = offer.OfferId;
+                            bestApproachPos = peer.Position;
+                        }
+                    }
+                }
+
+                if (bestTradePeerId != 0)
+                {
+                    var candidate = new ActionScore(AgentActionType.Trade, bestTradePeerId, bestTradeScore,
+                        DecisionReason.VoluntaryBarterAccepted);
+                    ConsiderCandidate(candidate, true, bestTradePos, bestTradeOfferId, ref top1, ref top2, ref top3, ref scoreCount,
+                        ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
+                }
+
+                if (bestApproachPeerId != 0)
+                {
+                    bool committed = !hasUrgentThreat && prevAction == AgentActionType.ApproachPeer &&
+                                     prevTargetId == bestApproachPeerId && prevCommit > 0;
+                    double effectiveScore = bestApproachScore + (committed ? CommitmentBonus : 0d);
+                    var candidate = new ActionScore(AgentActionType.ApproachPeer, bestApproachPeerId, effectiveScore,
+                        committed ? DecisionReason.CommittedAction : DecisionReason.ApproachingPeerToTrade);
+                    ConsiderCandidate(candidate, true, bestApproachPos, bestApproachOfferId, ref top1, ref top2, ref top3, ref scoreCount,
+                        ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
+                }
+            }
+
+            // --- 9. Evaluate Explore (always feasible) ---
             double unknownNeedDrive = 0d;
-            if (!hasKnownFood)
+            if (!hasKnownFood && (!EnableResourceCirculation || self.Inventory.Food == 0))
                 unknownNeedDrive = Math.Max(unknownNeedDrive, self.Needs.Hunger * self.Weights.HungerWeight * 0.92d);
             if (!hasKnownRest)
                 unknownNeedDrive = Math.Max(unknownNeedDrive, self.Needs.Fatigue * self.Weights.FatigueWeight * 0.80d);
+            if (EnableResourceCirculation && !hasKnownFuel && self.Inventory.Fuel == 0)
+                unknownNeedDrive = Math.Max(unknownNeedDrive, self.Needs.Fatigue * self.Weights.FatigueWeight * 0.55d);
 
             double curiosityDrive = self.Weights.Curiosity * 0.52d * (1.0d - 0.45d * self.Needs.Fatigue);
             double exploreBase = Math.Max(curiosityDrive, unknownNeedDrive);
             bool exploreCommitted = !hasUrgentThreat && prevAction == AgentActionType.Explore && prevCommit > 0;
+
             WorldPosition exploreTarget;
             if (hasExploreTarget &&
                 PerceptionSystem.DistanceSquared(self.Position, currentExploreTarget) > 9.0d &&
@@ -313,17 +610,17 @@ namespace Game.Simulation.Core
                 : (exploreCommitted ? DecisionReason.CommittedAction : DecisionReason.CuriosityExplore);
 
             var exploreCandidate = new ActionScore(AgentActionType.Explore, 0, exploreScore, exploreReason);
-            ConsiderCandidate(exploreCandidate, true, exploreTarget, ref top1, ref top2, ref top3, ref scoreCount,
-                ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+            ConsiderCandidate(exploreCandidate, true, exploreTarget, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
 
-            // --- 7. Evaluate Idle (always feasible) ---
+            // --- 10. Evaluate Idle (always feasible) ---
             double idleScore = (1.0d - self.Needs.Hunger) * (1.0d - self.Needs.Fatigue) *
                                (1.0d - self.Weights.Curiosity * 0.85d) * 0.48d * self.Needs.PerceivedSafety;
             var idleCandidate = new ActionScore(AgentActionType.Idle, 0, idleScore, DecisionReason.LowNeedIdle);
-            ConsiderCandidate(idleCandidate, false, self.Position, ref top1, ref top2, ref top3, ref scoreCount,
-                ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget);
+            ConsiderCandidate(idleCandidate, false, self.Position, 0, ref top1, ref top2, ref top3, ref scoreCount,
+                ref winner, ref hasWinner, ref winningTargetPos, ref hasWinningTarget, ref winningOfferId);
 
-            // --- 8. Translate winning candidate into movement / intent ---
+            // --- 11. Translate winning candidate into movement / intent ---
             WorldPosition desiredPosition = self.Position;
             bool nextHasExploreTarget = false;
             WorldPosition nextExploreTarget = default;
@@ -331,7 +628,9 @@ namespace Game.Simulation.Core
             switch (winner.Action)
             {
                 case AgentActionType.SeekFood:
+                case AgentActionType.SeekFuel:
                 case AgentActionType.SeekRest:
+                case AgentActionType.ApproachPeer:
                 case AgentActionType.Flee:
                     desiredPosition = StepToward(self.Position, winningTargetPos, MoveSpeedPerTick, bounds);
                     break;
@@ -343,15 +642,53 @@ namespace Game.Simulation.Core
                     break;
 
                 case AgentActionType.Eat:
+                case AgentActionType.EatFromInventory:
+                case AgentActionType.GatherFood:
+                case AgentActionType.GatherFuel:
                 case AgentActionType.Rest:
+                case AgentActionType.Trade:
                 case AgentActionType.Idle:
                 default:
                     desiredPosition = self.Position;
                     break;
             }
 
+            // --- 12. Decide whether to advertise a voluntary local barter offer (R3) ---
+            bool wantsAdvertise = false;
+            ResourceKind adOfferKind = ResourceKind.None;
+            int adOfferQty = 0;
+            ResourceKind adReqKind = ResourceKind.None;
+            int adReqQty = 0;
+
+            if (EnableResourceCirculation &&
+                self.TradeCooldownTicks == 0 &&
+                winner.Action != AgentActionType.Flee &&
+                winner.Action != AgentActionType.Trade &&
+                !hasUrgentThreat)
+            {
+                if (self.Inventory.Food >= 2 && self.Inventory.Fuel <= 1 &&
+                    EvaluateOfferNetUtility(self, ResourceKind.Food, 1, ResourceKind.Fuel, 1) > MinTradeGainThreshold)
+                {
+                    wantsAdvertise = true;
+                    adOfferKind = ResourceKind.Food;
+                    adOfferQty = 1;
+                    adReqKind = ResourceKind.Fuel;
+                    adReqQty = 1;
+                }
+                else if (self.Inventory.Fuel >= 2 && self.Inventory.Food <= 1 &&
+                    EvaluateOfferNetUtility(self, ResourceKind.Fuel, 1, ResourceKind.Food, 1) > MinTradeGainThreshold)
+                {
+                    wantsAdvertise = true;
+                    adOfferKind = ResourceKind.Fuel;
+                    adOfferQty = 1;
+                    adReqKind = ResourceKind.Food;
+                    adReqQty = 1;
+                }
+            }
+
             int nextCommitment;
-            if (winner.Action == AgentActionType.Idle)
+            if (winner.Action == AgentActionType.Idle || winner.Action == AgentActionType.Trade ||
+                winner.Action == AgentActionType.EatFromInventory)
             {
                 nextCommitment = 0;
             }
@@ -382,7 +719,15 @@ namespace Game.Simulation.Core
                 desiredPosition,
                 nextHasExploreTarget,
                 nextExploreTarget,
-                summary);
+                summary,
+                acceptedOfferId: winner.Action == AgentActionType.Trade ? winningOfferId : 0,
+                wantsAdvertiseOffer: wantsAdvertise,
+                advertiseOfferKind: adOfferKind,
+                advertiseOfferQuantity: adOfferQty,
+                advertiseRequestKind: adReqKind,
+                advertiseRequestQuantity: adReqQty,
+                refusedOfferId: refusedOfferId,
+                refusedPeerId: refusedPeerId);
         }
 
         private static double EvaluateMovementDangerPenalty(
@@ -495,7 +840,6 @@ namespace Game.Simulation.Core
             double fleeDist = 25.0d;
             var candidate = bounds.Clamp(new WorldPosition(agentPos.X + dx * fleeDist, agentPos.Y + dy * fleeDist));
 
-            // If pinned against a corner/edge, slide tangentially away from the threat.
             if (PerceptionSystem.DistanceSquared(agentPos, candidate) < 0.25d)
             {
                 var tangentA = bounds.Clamp(new WorldPosition(agentPos.X - dy * fleeDist, agentPos.Y + dx * fleeDist));
@@ -527,7 +871,6 @@ namespace Game.Simulation.Core
             double x = marginX + (h1 / 4294967296d) * usableW;
             double y = marginY + (h2 / 4294967296d) * usableH;
 
-            // Ensure waypoint is reasonably distinct from current position.
             var target = bounds.Clamp(new WorldPosition(x, y));
             if (PerceptionSystem.DistanceSquared(current, target) < 64.0d && bounds.Width >= 20d && bounds.Height >= 20d)
             {
@@ -560,6 +903,7 @@ namespace Game.Simulation.Core
             ActionScore candidate,
             bool hasTargetPos,
             WorldPosition targetPos,
+            long offerId,
             ref ActionScore top1,
             ref ActionScore top2,
             ref ActionScore top3,
@@ -567,7 +911,8 @@ namespace Game.Simulation.Core
             ref ActionScore winner,
             ref bool hasWinner,
             ref WorldPosition winningTargetPos,
-            ref bool hasWinningTarget)
+            ref bool hasWinningTarget,
+            ref long winningOfferId)
         {
             if (!hasWinner || IsBetter(candidate, winner))
             {
@@ -575,6 +920,7 @@ namespace Game.Simulation.Core
                 hasWinner = true;
                 winningTargetPos = targetPos;
                 hasWinningTarget = hasTargetPos;
+                winningOfferId = offerId;
             }
 
             if (scoreCount == 0 || IsBetter(candidate, top1))
@@ -616,13 +962,19 @@ namespace Game.Simulation.Core
         {
             switch (action)
             {
-                case AgentActionType.Flee: return 7;
-                case AgentActionType.Eat: return 6;
+                case AgentActionType.Flee: return 12;
+                case AgentActionType.EatFromInventory: return 11;
+                case AgentActionType.Eat: return 10;
+                case AgentActionType.Trade: return 9;
+                case AgentActionType.GatherFood: return 8;
+                case AgentActionType.GatherFuel: return 7;
+                case AgentActionType.Rest: return 6;
                 case AgentActionType.SeekFood: return 5;
-                case AgentActionType.Rest: return 4;
-                case AgentActionType.SeekRest: return 3;
-                case AgentActionType.Explore: return 2;
-                case AgentActionType.Idle: return 1;
+                case AgentActionType.SeekFuel: return 4;
+                case AgentActionType.ApproachPeer: return 3;
+                case AgentActionType.SeekRest: return 2;
+                case AgentActionType.Explore: return 1;
+                case AgentActionType.Idle: return 0;
                 default: return 0;
             }
         }
