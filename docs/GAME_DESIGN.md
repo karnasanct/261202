@@ -29,3 +29,7 @@ The renewable viewer defaults to seed 42 and eight agents in a 100 × 100 world.
 ## R7 everyday-life prototype
 
 The traveler starts with one food and one fuel. Gathering, eating, and resting take ten ticks. Food and fuel exchange at 1:1 by mutual consent. The world continues at 1x while the pack is open. Player risk response is manual. R6 remains the separate research scene.
+
+## R8 traveler lifecycle
+
+Normal departure requires a stopped traveler with no active or queued action. Departure withdraws active offers and freezes the traveler outside local perception and physical interaction. NPC memories follow normal expiry and observation. Return restores the same identity, position, needs, and inventory. The research save slot and observation view are prototype controls.

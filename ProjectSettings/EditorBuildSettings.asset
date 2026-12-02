@@ -17,4 +17,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Game/Simulation/Scenes/R7_World.unity
     guid: 3f3fc352df6d93a4baac857455e805cd
+  - enabled: 1
+    path: Assets/Game/Simulation/Scenes/R8_World.unity
+    guid: aa0d83616b151ec4f94557da0d6b31f0
   m_configObjects: {}

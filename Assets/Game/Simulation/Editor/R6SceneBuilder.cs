@@ -15,6 +15,7 @@ namespace Game.Simulation.Editor
     {
         public const string ScenePath = "Assets/Game/Simulation/Scenes/R6_World.unity";
         public const string PlayableScenePath = "Assets/Game/Simulation/Scenes/R7_World.unity";
+        public const string PersistentScenePath = "Assets/Game/Simulation/Scenes/R8_World.unity";
         private const string Scenes = "Assets/Game/Simulation/Scenes";
         private const string Materials = Scenes + "/R6Materials";
         private const string FontPath = "Assets/Game/Simulation/Unity/UI/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
@@ -39,9 +40,18 @@ namespace Game.Simulation.Editor
 
         public static void BuildPlayable() => BuildWorld(true);
 
-        private static void BuildWorld(bool playable)
+        [MenuItem("Game/Simulation/Rebuild R8 World")]
+        private static void RebuildPersistentFromMenu()
         {
-            string scenePath = playable ? PlayableScenePath : ScenePath;
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                BuildPersistent();
+        }
+
+        public static void BuildPersistent() => BuildWorld(true, persistent: true);
+
+        private static void BuildWorld(bool playable, bool persistent = false)
+        {
+            string scenePath = persistent ? PersistentScenePath : playable ? PlayableScenePath : ScenePath;
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath);
             if (font == null || font.material == null)
                 throw new InvalidOperationException("The R6 TMP font is missing.");
@@ -78,6 +88,8 @@ namespace Game.Simulation.Editor
             RenderSettings.ambientLight = new Color(0.61f, 0.68f, 0.76f);
 
             var world = new GameObject(playable ? "R7 Renewable World" : "R6 Renewable World").AddComponent<R6World>();
+            if (persistent)
+                world.name = "R8 World Presentation";
             var player = playable ? new GameObject("Player", typeof(R7Player))
                 : new GameObject("Research Observer", typeof(CharacterController), typeof(R6Observer));
             player.transform.SetPositionAndRotation(new Vector3(17, 0.055f, 16), Quaternion.Euler(0, 35, 0));
@@ -132,6 +144,13 @@ namespace Game.Simulation.Editor
                 telemetry.text = "EVERYDAY LIFE";
                 info.text = "Approach and aim at a site or NPC.";
                 controls.text = "TAB  capture mouse     ESC  release     WASD  walk\nE  gather / rest     I  pack     X  cancel action / offer";
+                if (persistent)
+                {
+                    var host = new GameObject("Independent Simulation Host").AddComponent<R8Host>();
+                    world.BindHost(host);
+                    participant.BindLifecycle(host);
+                    controls.text += "\nL  leave     K  return     F5 / F9  admin save / load";
+                }
             }
 
             if (!EditorSceneManager.SaveScene(scene, scenePath))

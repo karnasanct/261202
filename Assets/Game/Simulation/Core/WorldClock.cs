@@ -28,5 +28,7 @@ namespace Game.Simulation.Core
         {
             Tick = 0;
         }
+
+        internal void Restore(long tick) => Tick = tick;
     }
 }

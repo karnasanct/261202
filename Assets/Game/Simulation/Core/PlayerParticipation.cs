@@ -21,8 +21,8 @@ namespace Game.Simulation.Core
         private string playerFeedback;
 
         public int HumanPlayerId { get; private set; }
-        public AgentState Player => HumanPlayerId != 0
-            ? agents[FindAgentIndex(HumanPlayerId)] : throw new InvalidOperationException("No human player.");
+        public AgentState Player => absentTraveler ?? (HumanPlayerId != 0
+            ? agents[FindAgentIndex(HumanPlayerId)] : throw new InvalidOperationException("No human player."));
         public int PlayerActionTicksRemaining => (int)Math.Max(0, actionEnd - Tick);
         public string PlayerFeedback => playerFeedback;
         public IReadOnlyList<(long Tick, PlayerCommand Command, int Target, long Offer, string Outcome)> GetPlayerHistory() =>
@@ -38,6 +38,9 @@ namespace Game.Simulation.Core
 
         private void ResetPlayer()
         {
+            absentTraveler = null;
+            absentMemory = null;
+            formerTravelerIndex = 0;
             RegisterAgent(HumanPlayerId, new WorldPosition(28, 27), new AgentNeeds(0.45, 0.4, 1),
                 AgentWeights.Default, PerceptionSystem.DefaultPerceptionRadius, new AgentInventory(1, 1), AgentSkills.Default);
             playerMovement = previousMovement = default;
@@ -48,11 +51,15 @@ namespace Game.Simulation.Core
             playerFeedback = "Walk to a site or NPC.";
         }
 
-        public void SetPlayerMovement(WorldPosition tickDisplacement) => playerMovement = tickDisplacement;
+        public void SetPlayerMovement(WorldPosition tickDisplacement)
+        {
+            if (IsTravelerPresent)
+                playerMovement = tickDisplacement;
+        }
 
         public bool QueuePlayerCommand(PlayerCommand command, int target = 0, long offer = 0)
         {
-            if (HumanPlayerId == 0 || command <= PlayerCommand.None || command > PlayerCommand.Cancel ||
+            if (!IsTravelerPresent || command <= PlayerCommand.None || command > PlayerCommand.Cancel ||
                 (playerInput.Kind != PlayerCommand.None && command != PlayerCommand.Cancel))
                 return false;
             playerInput = (command, target, offer);
@@ -61,6 +68,8 @@ namespace Game.Simulation.Core
 
         public TradeOffer GetNearbyOffer(int npcId)
         {
+            if (!IsTravelerPresent)
+                return TradeOffer.None;
             int index = NearbyPeer(npcId, Player.Position);
             if (index < 0)
                 return TradeOffer.None;

@@ -318,7 +318,7 @@ namespace Game.Simulation.Core
                 memoryCopies,
                 GetLedgerSnapshot(),
                 recentTrades.Count == 0 ? Array.Empty<TradeRecord>() : recentTrades.ToArray(),
-                GetSourceOperations(), inspectedAgentId, inspectedMemory);
+                GetSourceOperations(), inspectedAgentId, inspectedMemory, absentTraveler);
         }
 
         public IReadOnlyList<MemoryEntry> GetAgentMemory(int agentId)
@@ -347,7 +347,7 @@ namespace Game.Simulation.Core
         public void RegisterAgent(int id, WorldPosition position, AgentNeeds needs, AgentWeights weights,
             double perceptionRadius, AgentInventory inventory, AgentSkills skills)
         {
-            if (id <= 0)
+            if (id <= 0 || absentTraveler?.Id == id)
                 throw new ArgumentOutOfRangeException(nameof(id));
             if (position.X < 0 || position.X > WorldWidth || position.Y < 0 || position.Y > WorldHeight)
                 throw new ArgumentOutOfRangeException(nameof(position), "Position must be within the world.");
@@ -1105,7 +1105,7 @@ namespace Game.Simulation.Core
                     workingCooldownsScratch[i]);
             }
 
-            if (HumanPlayerId != 0)
+            if (IsTravelerPresent)
                 FinishPlayerTick(nextTick);
             clock.Step();
             foodSources = nextFood;
@@ -1603,7 +1603,7 @@ namespace Game.Simulation.Core
             MemoryEntry[][] agentMemories = null,
             ResourceLedgerSnapshot ledger = default,
             TradeRecord[] recentTrades = null, SourceOperation[] sourceOperations = null,
-            int? inspectedAgentId = null, MemoryEntry[] inspectedMemory = null)
+            int? inspectedAgentId = null, MemoryEntry[] inspectedMemory = null, AgentState? absentTraveler = null)
         {
             Seed = seed;
             Tick = tick;
@@ -1620,6 +1620,7 @@ namespace Game.Simulation.Core
             this.inspectedAgentId = inspectedAgentId;
             this.inspectedMemory = inspectedMemory == null ? Array.Empty<MemoryEntry>() : Array.AsReadOnly(inspectedMemory);
             SourceOperations = Array.AsReadOnly(sourceOperations ?? Array.Empty<SourceOperation>());
+            AbsentTraveler = absentTraveler;
         }
 
         public int Seed { get; }
@@ -1634,6 +1635,7 @@ namespace Game.Simulation.Core
         public ResourceLedgerSnapshot Ledger { get; }
         public IReadOnlyList<SourceOperation> SourceOperations { get; }
         public IReadOnlyList<TradeRecord> RecentTrades { get; }
+        public AgentState? AbsentTraveler { get; }
 
         public IReadOnlyList<MemoryEntry> GetAgentMemory(int agentId)
         {
@@ -1657,8 +1659,8 @@ namespace Game.Simulation.Core
             int worldFuel = 0;
             for (int i = 0; i < FuelSources.Count; i++) worldFuel += FuelSources[i].Quantity;
 
-            int invFood = 0;
-            int invFuel = 0;
+            int invFood = AbsentTraveler?.Inventory.Food ?? 0;
+            int invFuel = AbsentTraveler?.Inventory.Fuel ?? 0;
             for (int i = 0; i < Agents.Count; i++)
             {
                 invFood += Agents[i].Inventory.Food;

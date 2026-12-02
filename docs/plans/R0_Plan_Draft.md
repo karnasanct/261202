@@ -10,4 +10,4 @@
 
 **SCRAPPED** — Fixed quarter-view premise and automatic carryover of the historical P1 demo.
 
-R2 through R7 are approved. R8 — Persistent World & Traveler Lifecycle is next. See the [current roadmap](../ROADMAP.md).
+R2 through R8 are approved. R9 — Social Cognition & Relationships is next. See the [current roadmap](../ROADMAP.md).

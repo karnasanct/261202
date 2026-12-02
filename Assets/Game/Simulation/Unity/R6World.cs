@@ -34,6 +34,7 @@ namespace Game.Simulation.Unity
         [SerializeField] private TMP_Text inspection;
         [SerializeField] private Material markerMaterial;
         [SerializeField] private R7Player playable;
+        [SerializeField] private R8Host persistentHost;
 
         private readonly Stopwatch clock = new Stopwatch();
         private readonly Stopwatch coreWatch = new Stopwatch();
@@ -82,17 +83,20 @@ namespace Game.Simulation.Unity
         }
 
         public void BindPlayer(R7Player player) => playable = player;
+        public void BindHost(R8Host host) => persistentHost = host;
 
         private void Awake()
         {
             tint = new MaterialPropertyBlock();
-            var world = playable != null ? SimulationWorld.CreatePlayable(ScenarioSeed, ScenarioPopulation)
+            var world = persistentHost != null ? persistentHost.World
+                : playable != null ? SimulationWorld.CreatePlayable(ScenarioSeed, ScenarioPopulation)
                 : SimulationWorld.CreateRenewable(ScenarioSeed, ScenarioPopulation);
-            runtime = new SimulationRuntime(world);
+            runtime = persistentHost != null ? persistentHost.Runtime : new SimulationRuntime(world);
             if (playable != null)
             {
                 playable.Initialize(this, world);
-                runtime.Run();
+                if (persistentHost == null)
+                    runtime.Run();
             }
             clock.Start();
             Publish(true);
@@ -100,7 +104,20 @@ namespace Game.Simulation.Unity
 
         private void Update()
         {
-            if (runtime.IsRunning)
+            if (persistentHost != null)
+            {
+                bool restored = runtime != persistentHost.Runtime;
+                if (restored)
+                {
+                    runtime = persistentHost.Runtime;
+                    if (playable != null)
+                        playable.Initialize(this, persistentHost.World);
+                }
+                if (restored || state.Tick != persistentHost.World.Tick ||
+                    state.AbsentTraveler.HasValue == persistentHost.World.IsTravelerPresent)
+                    Publish(restored);
+            }
+            else if (runtime.IsRunning)
                 Advance(ReadElapsed());
             else
                 previousTime = clock.Elapsed;
@@ -114,6 +131,8 @@ namespace Game.Simulation.Unity
         // Explicit elapsed input lets verification drive the same scheduler as the live adapter.
         public int Advance(TimeSpan elapsed)
         {
+            if (persistentHost != null)
+                return 0;
             coreWatch.Restart();
             int processed = runtime.Advance(elapsed);
             coreWatch.Stop();
@@ -270,7 +289,7 @@ namespace Game.Simulation.Unity
             SynchronizeVisuals(snap);
             if (playable != null)
             {
-                playable.Present(snap);
+                playable.Present(snap, state);
                 return;
             }
             if (selection.HasValue && !visuals.ContainsKey(selection.Value))

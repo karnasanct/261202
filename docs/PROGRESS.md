@@ -222,3 +222,9 @@ Editor observation recorded zero Console errors and warnings during R6 Play Mode
 ## 2026-12-02 — R7 closeout
 
 Unity 6000.6.11f1 compiled successfully. Existing automated results were 55/55 EditMode and 12/12 scoped PlayMode passes. The 3,852 no-player reference checkpoints matched SHA-256 FA98FB6687245A711601C4187F15B3FD6F8B67245F900D1C4C18A5D9CBC43BA9. The Editor showed zero Console errors and warnings, progressing ticks, NPC movement, and the player HUD. PlayMode verified progression and eating with the pack open. The Director approved progression. A full physical-input recording was not part of the evidence. Closeout reused existing results.
+
+## 2026-12-02 — R8 closeout
+
+Director Live QA confirmed departure, reentry, save, and restore. Existing Unity 6000.6.11f1 verification recorded successful compilation, Console 0/0, 63/63 EditMode and 13/13 scoped PlayMode passes. The 3,852 no-player checkpoints matched the existing reference SHA-256.
+
+Seed 42, ticks 21–121: traveler 9 retained position (28, 27), hunger 0.5445, fatigue 0.4252, food 1, and fuel 1. NPC cumulative food harvest rose from 26 to 52 and trades from 2 to 12. Return preserved identity and conservation. Four present/absent save cases across seeds 42, -17, and 415 restored tick 32 and matched uninterrupted state through tick 97. PlayMode covered file replacement, backup, invalid load, and detached presentation. The controlled restoration reconstructed world instances. Physical process restart was not run. Closeout reused previous test results.

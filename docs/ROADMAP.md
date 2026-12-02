@@ -11,7 +11,8 @@
 | R5 | Scalability & Performance | Director Live QA approved. |
 | R6 | 3D World Integration | Director approved after confirming physical keyboard and mouse input. |
 | R7 | Embodied Player & World Interaction | Director approved progression. |
+| R8 | Persistent World & Traveler Lifecycle | Director Live QA approved. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 
-**Next milestone** — R8: Persistent World & Traveler Lifecycle.
+**Next milestone** — R9: Social Cognition & Relationships.

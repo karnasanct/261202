@@ -1,4 +1,5 @@
 using Game.Simulation.Core;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -11,6 +12,7 @@ namespace Game.Simulation.Unity
         [SerializeField] private Camera viewCamera;
         [SerializeField] private TMP_Text status;
         [SerializeField] private TMP_Text context;
+        [SerializeField] private R8Host host;
         private SimulationWorld world;
         private R6World view;
         private bool inventoryOpen;
@@ -21,6 +23,9 @@ namespace Game.Simulation.Unity
         private Vector3 destination;
         private (WorldEntityKind Kind, int Id) target;
         private TradeOffer shownOffer;
+        private bool observing;
+        private Quaternion travelRotation;
+        private string lifecycleFeedback = "";
 
         public AgentState State => world.Player;
         public bool InventoryOpen => inventoryOpen;
@@ -33,15 +38,48 @@ namespace Game.Simulation.Unity
             context = interaction;
         }
 
+        public void BindLifecycle(R8Host persistentHost) => host = persistentHost;
+
         internal void Initialize(R6World presenter, SimulationWorld simulation)
         {
             view = presenter;
             world = simulation;
         }
 
-        internal void Present(bool snap)
+        internal void Present(bool snap, WorldSnapshot snapshot)
         {
             var state = State;
+            if (host != null && !world.IsTravelerPresent)
+            {
+                if (!observing)
+                {
+                    travelRotation = transform.rotation;
+                    observing = true;
+                    inventoryOpen = false;
+                    SetCursor(false);
+                }
+                destination = new Vector3(30, 45, 6);
+                from = transform.position = destination;
+                transform.rotation = Quaternion.identity;
+                viewCamera.transform.localRotation = Quaternion.Euler(57, 0, 0);
+                status.text = $"RESEARCH OBSERVATION   TICK {world.Tick}   1x\n" +
+                    $"NPCs {snapshot.Agents.Count}   Site food {snapshot.FoodSources.Sum(s => s.Quantity):F0}" +
+                    $"   Fuel {snapshot.FuelSources.Sum(s => s.Quantity)}\n" +
+                    $"Trades {snapshot.Ledger.CompletedTrades}   K  Return";
+                context.text = $"TRAVELER {state.Id:00} ABSENT\n" +
+                    $"Frozen position {state.Position.X:F1}, {state.Position.Y:F1}\n" +
+                    $"Hunger {state.Needs.Hunger:P0}   Fatigue {state.Needs.Fatigue:P0}\n" +
+                    $"Pack: food {state.Inventory.Food}, fuel {state.Inventory.Fuel}\n" +
+                    (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback);
+                return;
+            }
+            if (observing)
+            {
+                observing = false;
+                transform.rotation = travelRotation;
+                viewCamera.transform.localRotation = Quaternion.Euler(pitch, 0, 0);
+                snap = true;
+            }
             destination = R6World.ToGround(state.Position, R6World.SceneScale);
             if (snap)
                 transform.position = destination;
@@ -51,7 +89,8 @@ namespace Game.Simulation.Unity
                 $"Hunger {state.Needs.Hunger:P0}    Fatigue {state.Needs.Fatigue:P0}\n" +
                 (world.PlayerActionTicksRemaining > 0
                     ? $"Working... {world.PlayerActionTicksRemaining / (float)world.TicksPerSecond:F1}s remaining"
-                    : world.PlayerFeedback);
+                    : world.PlayerFeedback) +
+                (host != null ? "\n" + (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback) : "");
             UpdateContext();
         }
 
@@ -65,6 +104,32 @@ namespace Game.Simulation.Unity
             {
                 world.SetPlayerMovement(default);
                 return;
+            }
+
+            if (host != null)
+            {
+                if (keyboard.f5Key.wasPressedThisFrame)
+                {
+                    host.Save();
+                    lifecycleFeedback = "";
+                }
+                else if (keyboard.f9Key.wasPressedThisFrame)
+                {
+                    host.Load();
+                    lifecycleFeedback = "";
+                    return;
+                }
+                if (!world.IsTravelerPresent)
+                {
+                    if (keyboard.kKey.wasPressedThisFrame)
+                        world.TryReturn(out lifecycleFeedback);
+                    return;
+                }
+                if (keyboard.lKey.wasPressedThisFrame)
+                {
+                    world.TryDepart(out lifecycleFeedback);
+                    return;
+                }
             }
 
             if (keyboard.escapeKey.wasPressedThisFrame)
@@ -130,14 +195,19 @@ namespace Game.Simulation.Unity
 
         public void ToggleInventory()
         {
+            if (!world.IsTravelerPresent)
+                return;
             inventoryOpen = !inventoryOpen;
             UpdateContext();
         }
 
         public bool EatSelected() => inventoryOpen && foodSelected && world.QueuePlayerCommand(PlayerCommand.Eat);
 
-        private void LateUpdate() => transform.position = Vector3.Lerp(from, destination,
-            (Time.unscaledTime - blendStart) * world.TicksPerSecond);
+        private void LateUpdate()
+        {
+            if (world != null)
+                transform.position = Vector3.Lerp(from, destination, (Time.unscaledTime - blendStart) * world.TicksPerSecond);
+        }
 
         private void UpdateContext()
         {

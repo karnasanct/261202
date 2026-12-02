@@ -43,3 +43,7 @@ R6_World starts paused at seed 42 with eight agents in a renewable scenario. Sim
 ## R7 embodied player
 
 R7 adds one human controller alongside eight autonomous NPCs. Core maps tick input to intents and shares movement bounds, resource contention, inventory consumption, rest, and atomic voluntary barter. Unity displays own state and local offers. R6 retains the separate research observer.
+
+## R8 persistence and session boundary
+
+R8Host advances SimulationRuntime independently of the traveler and presentation. Core owns completed-tick state and the versioned binary codec. The Unity host publishes one local slot using a flushed temporary file and retains a previous valid slot on replacement. Restore validates a new world before swapping. Detached traveler goods still count in the ledger. No wall-clock catch-up occurs while the host is closed.
