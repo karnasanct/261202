@@ -3,6 +3,7 @@
   "references": [
     "Game.Simulation.Core",
     "UnityEngine.UI",
-    "Unity.TextMeshPro"
+    "Unity.TextMeshPro",
+    "Unity.InputSystem"
   ]
 }

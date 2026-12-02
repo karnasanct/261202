@@ -212,3 +212,9 @@ Headless R4 workload on Intel i7-12700H, Windows x64 build 26300, .NET 10.0.15 R
 | Scaled | 5,000 | 32.321 → 13.668 | 33.408 → 13.542 | 36.558 → 15.042 | 1560436 → 412 |
 
 All optimized measured windows had zero collections. Baseline Gen 0/1/2 counts were 0/0/0 at 100, 16/16/16 at 1,000 and 44/44/44 at 5,000 in both fixtures. Benchmark operation counts matched. The instrumented 1,000-agent fixed fixture measured peer queries at 5.382 → 0.428 ms/tick. The separate Unity 5,000-agent CPU probe measured viewer publication at 5.715 → 2.190 ms median and Canvas work at 5.071 → 5.152 ms median. Canvas remains a presentation bottleneck. GPU timing and reliable Unity allocation metrics were unavailable.
+
+## 2026-12-02 — R6 closeout
+
+Automated verification on Unity 6000.6.11f1 recorded successful compilation, 46/46 EditMode passes, and 11/11 scoped R0–R6 PlayMode passes, with no failures or skips. Tests covered coordinate projection, scene startup, stable visual identity, deterministic equivalence with Core under matched tick inputs, reset, inspection, and research interventions. Rebuilding twice retained the scene GUID and a single Build Settings entry. The compiled Core referenced only netstandard.
+
+Editor observation recorded zero Console errors and warnings during R6 Play Mode. The Game view showed the paused seed-42, eight-agent world and supported click inspection of an NPC and food source. Separately, the Director confirmed that physical keyboard and mouse input worked correctly and approved R6. Closeout reused the existing verification results. The 3D scene was verified at its default eight-agent population. R7 — Embodied Player & World Interaction is proposed next.

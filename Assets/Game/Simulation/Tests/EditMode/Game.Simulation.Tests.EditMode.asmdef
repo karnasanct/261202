@@ -2,6 +2,7 @@
   "name": "Game.Simulation.Tests.EditMode",
   "references": [
     "Game.Simulation.Core",
+    "Game.Simulation.Unity",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],

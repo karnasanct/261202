@@ -11,4 +11,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Game/Simulation/Scenes/R0_Simulation.unity
     guid: bec860f31604d8a48913b6b43ea51535
+  - enabled: 1
+    path: Assets/Game/Simulation/Scenes/R6_World.unity
+    guid: 1d7dc3e10ca4bec499b0efe1c8e445d2
   m_configObjects: {}

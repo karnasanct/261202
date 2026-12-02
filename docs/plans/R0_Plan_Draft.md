@@ -10,4 +10,4 @@
 
 **SCRAPPED** — Fixed quarter-view premise and automatic carryover of the historical P1 demo.
 
-R2 through R5 are approved. R6 3D World Integration is next. See the [current roadmap](../ROADMAP.md).
+R2 through R6 are approved. R7 — Embodied Player & World Interaction is proposed next. See the [current roadmap](../ROADMAP.md).

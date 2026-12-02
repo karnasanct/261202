@@ -9,7 +9,8 @@
 | R3 | Agent Interaction & Resource Circulation | Director video Live QA approved. |
 | R4 | Renewable Resources & Emergent Adaptation | Director approved. |
 | R5 | Scalability & Performance | Director Live QA approved. |
+| R6 | 3D World Integration | Director approved after confirming physical keyboard and mouse input. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 
-**Next** — R6 3D World Integration.
+**Proposed next milestone** — R7: Embodied Player & World Interaction.

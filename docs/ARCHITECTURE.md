@@ -35,3 +35,7 @@ Core owns per-site renewal clocks. Eligible, accessible sites with room earn one
 ## R5 performance boundary
 
 The Core swaps two privately owned agent buffers and copies agent state when publishing immutable snapshots. Packed spatial cells preserve traversal order and candidate semantics. The viewer publishes positions for all agents and copies beliefs for the inspected agent. The public viewer snapshot still exposes every agent's captured memory. Tick rate, queued backlog, and deterministic conflict handling remain unchanged.
+
+## R6 3D research presentation
+
+R6_World starts paused at seed 42 with eight agents in a renewable scenario. SimulationWorld and SimulationRuntime own logical ticks, decisions, memories, stocks, and conservation. R6World projects Core XY onto Unity XZ at 0.6 scene units per Core unit and interpolates stable-ID visual instances. The grounded first-person observer reads snapshots and submits the existing local research interventions. The Unity adapter references Core and the existing Input System. Core still references only netstandard. R6SceneBuilder regenerates the separate scene with a stable GUID and single enabled Build Settings entry. The bootstrap and 2D research scenes remain available.
