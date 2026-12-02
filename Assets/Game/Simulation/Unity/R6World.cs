@@ -33,6 +33,7 @@ namespace Game.Simulation.Unity
         [SerializeField] private TMP_Text status;
         [SerializeField] private TMP_Text inspection;
         [SerializeField] private Material markerMaterial;
+        [SerializeField] private R7Player playable;
 
         private readonly Stopwatch clock = new Stopwatch();
         private readonly Stopwatch coreWatch = new Stopwatch();
@@ -80,10 +81,19 @@ namespace Game.Simulation.Unity
             markerMaterial = material;
         }
 
+        public void BindPlayer(R7Player player) => playable = player;
+
         private void Awake()
         {
             tint = new MaterialPropertyBlock();
-            runtime = new SimulationRuntime(SimulationWorld.CreateRenewable(ScenarioSeed, ScenarioPopulation));
+            var world = playable != null ? SimulationWorld.CreatePlayable(ScenarioSeed, ScenarioPopulation)
+                : SimulationWorld.CreateRenewable(ScenarioSeed, ScenarioPopulation);
+            runtime = new SimulationRuntime(world);
+            if (playable != null)
+            {
+                playable.Initialize(this, world);
+                runtime.Run();
+            }
             clock.Start();
             Publish(true);
         }
@@ -112,7 +122,7 @@ namespace Game.Simulation.Unity
                 coreMs = coreWatch.Elapsed.TotalMilliseconds / processed;
                 Publish(false);
             }
-            else if (lastBacklog != runtime.Backlog)
+            else if (playable == null && lastBacklog != runtime.Backlog)
             {
                 RefreshStatus();
             }
@@ -121,6 +131,8 @@ namespace Game.Simulation.Unity
 
         public void TogglePlayback()
         {
+            if (playable != null)
+                return;
             if (runtime.IsRunning)
             {
                 runtime.Accrue(ReadElapsed());
@@ -136,6 +148,8 @@ namespace Game.Simulation.Unity
 
         public void SetSpeed(int speed)
         {
+            if (playable != null)
+                return;
             runtime.Accrue(ReadElapsed());
             runtime.SetSpeed(speed);
             RefreshStatus();
@@ -155,6 +169,8 @@ namespace Game.Simulation.Unity
 
         public void ResetWorld()
         {
+            if (playable != null)
+                return;
             runtime.Reset();
             selection = null;
             observer.ResetPose();
@@ -165,6 +181,8 @@ namespace Game.Simulation.Unity
 
         public bool Inspect(Ray ray)
         {
+            if (playable != null)
+                return false;
             selection = null;
             Physics.SyncTransforms();
             if (Physics.Raycast(ray, out var hit, InspectRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
@@ -182,13 +200,39 @@ namespace Game.Simulation.Unity
             return selection.HasValue;
         }
 
+        internal (WorldEntityKind Kind, int Id) AimAt(Ray ray)
+        {
+            Physics.SyncTransforms();
+            if (!Physics.Raycast(ray, out var hit, InspectRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
+                return default;
+            foreach (var entry in visuals)
+            {
+                if (entry.Value.Pick != hit.collider)
+                    continue;
+                var kind = entry.Key.Kind switch
+                {
+                    MarkerKind.Agent => WorldEntityKind.Peer,
+                    MarkerKind.Food => WorldEntityKind.Food,
+                    MarkerKind.Fuel => WorldEntityKind.Fuel,
+                    MarkerKind.Rest => WorldEntityKind.Rest,
+                    _ => WorldEntityKind.None
+                };
+                var range = kind == WorldEntityKind.Peer ? SimulationWorld.AuthoritativeBarterRange
+                    : kind == WorldEntityKind.Rest ? SimulationWorld.DefaultRestRadius
+                    : SimulationWorld.AuthoritativeInteractionRange;
+                var offset = entry.Value.Target - ToGround(playable.State.Position, SceneScale);
+                return offset.sqrMagnitude <= range * range * SceneScale * SceneScale ? (kind, entry.Key.Id) : default;
+            }
+            return default;
+        }
+
         public bool ToggleInspectedRenewal() => Intervene(false);
 
         public bool DepleteInspectedSite() => Intervene(true);
 
         private bool Intervene(bool deplete)
         {
-            if (!selection.HasValue || !visuals.TryGetValue(selection.Value, out var visual) ||
+            if (playable != null || !selection.HasValue || !visuals.TryGetValue(selection.Value, out var visual) ||
                 (visual.Root.position - observer.ViewCamera.transform.position).sqrMagnitude > InspectRange * InspectRange)
                 return false;
             var key = selection.Value;
@@ -224,6 +268,11 @@ namespace Game.Simulation.Unity
             viewWatch.Restart();
             state = runtime.GetPresentationSnapshot(SelectedAgentId);
             SynchronizeVisuals(snap);
+            if (playable != null)
+            {
+                playable.Present(snap);
+                return;
+            }
             if (selection.HasValue && !visuals.ContainsKey(selection.Value))
                 selection = null;
             RefreshInspection();
@@ -237,6 +286,8 @@ namespace Game.Simulation.Unity
             seen.Clear();
             foreach (var agent in state.Agents)
             {
+                if (playable != null && agent.Id == playable.State.Id)
+                    continue;
                 Color color = agent.CurrentAction switch
                 {
                     AgentActionType.Flee => new Color(1f, 0.32f, 0.31f),

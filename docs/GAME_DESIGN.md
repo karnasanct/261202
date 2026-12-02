@@ -25,3 +25,7 @@ Agents gather finite food and fuel, consume owned goods, and may voluntarily exc
 ## R4 renewable research scenario
 
 The renewable viewer defaults to seed 42 and eight agents in a 100 × 100 world. Three food sites start at 24 units each and renew one unit per four eligible ticks. Three fuel sites start at 16 units each and renew one unit per nine eligible ticks. Population does not scale supply. The viewer can switch to the R3 finite reference, cycle sites, suspend or restore renewal and access, and deplete stock. It reports stock, capacity, natural and debug flows, recent tick-window activity, unmet hunger, and mean fatigue. Reset restores initial stocks and intervention state. Agents retain local perception, independent decisions, risk-aware behavior, and voluntary barter.
+
+## R7 everyday-life prototype
+
+The traveler starts with one food and one fuel. Gathering, eating, and resting take ten ticks. Food and fuel exchange at 1:1 by mutual consent. The world continues at 1x while the pack is open. Player risk response is manual. R6 remains the separate research scene.

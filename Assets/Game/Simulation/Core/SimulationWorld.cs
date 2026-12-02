@@ -657,6 +657,8 @@ namespace Game.Simulation.Core
         public TradeOffer PublishOffer(int proposerId, ResourceKind offeredKind, int offeredQty,
             ResourceKind requestedKind, int requestedQty, long lifetimeTicks = DefaultOfferLifetimeTicks)
         {
+            if (HumanPlayerId != 0 && proposerId == HumanPlayerId)
+                throw new InvalidOperationException("Submit a player proposal as a tick command.");
             int idx = FindAgentIndex(proposerId);
             if (idx < 0)
                 throw new ArgumentException("Unknown proposer agent ID.", nameof(proposerId));
@@ -680,6 +682,8 @@ namespace Game.Simulation.Core
         /// </summary>
         public TradeOutcomeReason TryCommitOffer(int responderId, TradeOffer offer)
         {
+            if (HumanPlayerId != 0 && (responderId == HumanPlayerId || offer.ProposerId == HumanPlayerId))
+                return TradeOutcomeReason.RefusedConsentRequired;
             if (!offer.IsValid)
             {
                 RecordTrade(new TradeRecord(Tick, offer.OfferId, offer.ProposerId, responderId,
@@ -856,7 +860,12 @@ namespace Game.Simulation.Core
                     observationBuffer.VisibleDanger,
                     observationBuffer.VisiblePeers);
 
-                intentScratch[i] = cognitionPolicy.Decide(
+                if (HumanPlayerId != 0 && agent.Id != intendedPeer)
+                    HideAddressedPlayerOffer();
+
+                intentScratch[i] = agent.Id == HumanPlayerId && HumanPlayerId != 0
+                    ? DecidePlayer(observedSelf, nextTick)
+                    : cognitionPolicy.Decide(
                     observedSelf,
                     perceptionView,
                     memory.Entries,
@@ -1096,6 +1105,8 @@ namespace Game.Simulation.Core
                     workingCooldownsScratch[i]);
             }
 
+            if (HumanPlayerId != 0)
+                FinishPlayerTick(nextTick);
             clock.Step();
             foodSources = nextFood;
             fuelSources = nextFuel;
@@ -1120,6 +1131,8 @@ namespace Game.Simulation.Core
         {
             tradeClaimsScratch.Clear();
             double barterRangeSq = AuthoritativeBarterRange * AuthoritativeBarterRange;
+            if (withdrawOffer)
+                workingOffersScratch[FindAgentIndex(HumanPlayerId)] = TradeOffer.None;
 
             for (int i = 0; i < count; i++)
             {
@@ -1168,6 +1181,8 @@ namespace Game.Simulation.Core
                 TradeOutcomeReason failReason = TradeOutcomeReason.None;
                 if (claim.ResponderId == claim.ProposerId)
                     failReason = TradeOutcomeReason.RefusedSelfTrade;
+                else if (claim.ProposerId == HumanPlayerId && claim.ResponderId != intendedPeer)
+                    failReason = TradeOutcomeReason.RefusedExpiredOrStale;
                 else if (!offer.IsValid || offer.OfferId != claim.OfferId || offer.IsExpiredAt(nextTick))
                     failReason = TradeOutcomeReason.RefusedExpiredOrStale;
                 else if (intentScratch[pIdx].Action == AgentActionType.Flee || intentScratch[rIdx].Action == AgentActionType.Flee)
@@ -1189,7 +1204,7 @@ namespace Game.Simulation.Core
                         agents[pIdx].Weights, agents[pIdx].CurrentAction, agents[pIdx].PerceptionRadius,
                         agents[pIdx].Decision, agents[pIdx].MemoryCount, workingInventoriesScratch[pIdx],
                         agents[pIdx].Skills, offer, agents[pIdx].LastTradeReason, workingCooldownsScratch[pIdx]);
-                    double proposerGain = UtilityCognitionPolicy.EvaluateOfferNetUtility(
+                    double proposerGain = claim.ProposerId == HumanPlayerId ? 1d : UtilityCognitionPolicy.EvaluateOfferNetUtility(
                         proposerNow, offer.OfferedKind, offer.OfferedQuantity, offer.RequestedKind, offer.RequestedQuantity);
                     if (proposerGain <= 0d)
                         failReason = TradeOutcomeReason.RefusedProposerWithdrew;
@@ -1236,6 +1251,7 @@ namespace Game.Simulation.Core
                                     !tradedThisTickScratch[i] &&
                                     workingCooldownsScratch[i] == 0 &&
                                     intent.Action != AgentActionType.Flee &&
+                                    !(agents[i].Id == HumanPlayerId && intent.WantsAdvertiseOffer) &&
                                     inv.GetQuantity(currentOffer.OfferedKind) >= currentOffer.OfferedQuantity;
 
                 if (keepExisting)
@@ -1275,6 +1291,8 @@ namespace Game.Simulation.Core
 
         private void RecordTrade(TradeRecord record)
         {
+            if (HumanPlayerId != 0)
+                RecordPlayerTrade(record);
             if (record.Accepted) completedTrades++;
             else refusedTrades++;
 
@@ -1287,6 +1305,8 @@ namespace Game.Simulation.Core
         {
             InitializeWorldState();
             clock.Reset();
+            if (HumanPlayerId != 0)
+                ResetPlayer();
         }
 
         private void InitializeWorldState()

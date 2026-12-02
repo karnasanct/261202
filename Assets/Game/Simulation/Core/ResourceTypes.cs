@@ -21,7 +21,8 @@ namespace Game.Simulation.Core
         RefusedSelfTrade = 7,
         RefusedDoubleSpendConflict = 8,
         RefusedProposerWithdrew = 9,
-        RefusedDangerInterrupt = 10
+        RefusedDangerInterrupt = 10,
+        RefusedConsentRequired = 11
     }
 
     public readonly struct AgentInventory : IEquatable<AgentInventory>

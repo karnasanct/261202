@@ -14,6 +14,7 @@ namespace Game.Simulation.Editor
     public static class R6SceneBuilder
     {
         public const string ScenePath = "Assets/Game/Simulation/Scenes/R6_World.unity";
+        public const string PlayableScenePath = "Assets/Game/Simulation/Scenes/R7_World.unity";
         private const string Scenes = "Assets/Game/Simulation/Scenes";
         private const string Materials = Scenes + "/R6Materials";
         private const string FontPath = "Assets/Game/Simulation/Unity/UI/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset";
@@ -27,17 +28,29 @@ namespace Game.Simulation.Editor
                 Build();
         }
 
-        public static void Build()
+        public static void Build() => BuildWorld(false);
+
+        [MenuItem("Game/Simulation/Rebuild R7 World")]
+        private static void RebuildPlayableFromMenu()
         {
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                BuildPlayable();
+        }
+
+        public static void BuildPlayable() => BuildWorld(true);
+
+        private static void BuildWorld(bool playable)
+        {
+            string scenePath = playable ? PlayableScenePath : ScenePath;
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontPath);
             if (font == null || font.material == null)
                 throw new InvalidOperationException("The R6 TMP font is missing.");
             if (!AssetDatabase.IsValidFolder(Materials))
                 AssetDatabase.CreateFolder(Scenes, "R6Materials");
 
-            var surface = GetMaterial("Ground", new Color(0.22f, 0.28f, 0.29f));
-            var lines = GetMaterial("Survey Lines", new Color(0.37f, 0.45f, 0.44f));
-            var markers = GetMaterial("Markers", Color.white);
+            var surface = GetMaterial("Ground", new Color(0.22f, 0.28f, 0.29f), playable);
+            var lines = GetMaterial("Survey Lines", new Color(0.37f, 0.45f, 0.44f), playable);
+            var markers = GetMaterial("Markers", Color.white, playable);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             const float side = 100 * R6World.SceneScale;
@@ -64,13 +77,17 @@ namespace Game.Simulation.Editor
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.61f, 0.68f, 0.76f);
 
-            var world = new GameObject("R6 Renewable World").AddComponent<R6World>();
-            var player = new GameObject("Research Observer", typeof(CharacterController), typeof(R6Observer));
+            var world = new GameObject(playable ? "R7 Renewable World" : "R6 Renewable World").AddComponent<R6World>();
+            var player = playable ? new GameObject("Player", typeof(R7Player))
+                : new GameObject("Research Observer", typeof(CharacterController), typeof(R6Observer));
             player.transform.SetPositionAndRotation(new Vector3(17, 0.055f, 16), Quaternion.Euler(0, 35, 0));
             var controller = player.GetComponent<CharacterController>();
-            controller.height = 1.8f;
-            controller.center = new Vector3(0, 0.9f, 0);
-            controller.radius = 0.28f;
+            if (controller != null)
+            {
+                controller.height = 1.8f;
+                controller.center = new Vector3(0, 0.9f, 0);
+                controller.radius = 0.28f;
+            }
             var cameraObject = new GameObject("Observer Camera", typeof(Camera));
             cameraObject.tag = "MainCamera";
             cameraObject.transform.SetParent(player.transform, false);
@@ -82,7 +99,8 @@ namespace Game.Simulation.Editor
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = new Color(0.44f, 0.61f, 0.68f);
             var observer = player.GetComponent<R6Observer>();
-            observer.Bind(camera, world);
+            if (observer != null)
+                observer.Bind(camera, world);
 
             var canvasObject = new GameObject("Research Overlay", typeof(RectTransform), typeof(Canvas),
                 typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -106,13 +124,22 @@ namespace Game.Simulation.Editor
             crosshair.text = "+";
             new GameObject("Research Event System", typeof(EventSystem), typeof(InputSystemUIInputModule));
             world.Bind(observer, telemetry, info, markers);
+            if (playable)
+            {
+                var participant = player.GetComponent<R7Player>();
+                participant.Bind(camera, telemetry, info);
+                world.BindPlayer(participant);
+                telemetry.text = "EVERYDAY LIFE";
+                info.text = "Approach and aim at a site or NPC.";
+                controls.text = "TAB  capture mouse     ESC  release     WASD  walk\nE  gather / rest     I  pack     X  cancel action / offer";
+            }
 
-            if (!EditorSceneManager.SaveScene(scene, ScenePath))
-                throw new InvalidOperationException("Could not save " + ScenePath);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new InvalidOperationException("Could not save " + scenePath);
             var scenes = EditorBuildSettings.scenes;
-            var existing = scenes.FirstOrDefault(item => item.path == ScenePath);
+            var existing = scenes.FirstOrDefault(item => item.path == scenePath);
             if (existing == null)
-                EditorBuildSettings.scenes = scenes.Append(new EditorBuildSettingsScene(ScenePath, true)).ToArray();
+                EditorBuildSettings.scenes = scenes.Append(new EditorBuildSettingsScene(scenePath, true)).ToArray();
             else if (!existing.enabled)
             {
                 existing.enabled = true;
@@ -172,13 +199,15 @@ namespace Game.Simulation.Editor
                 UnityEngine.Object.DestroyImmediate(box.GetComponent<Collider>());
         }
 
-        private static Material GetMaterial(string name, Color color)
+        private static Material GetMaterial(string name, Color color, bool reuse)
         {
             string path = Materials + "/" + name + ".mat";
             var shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null)
                 throw new InvalidOperationException("URP Lit shader is missing.");
             var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (reuse)
+                return material != null ? material : throw new InvalidOperationException("Missing R6 material: " + path);
             if (material == null)
             {
                 material = new Material(shader);

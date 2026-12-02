@@ -39,3 +39,7 @@ The Core swaps two privately owned agent buffers and copies agent state when pub
 ## R6 3D research presentation
 
 R6_World starts paused at seed 42 with eight agents in a renewable scenario. SimulationWorld and SimulationRuntime own logical ticks, decisions, memories, stocks, and conservation. R6World projects Core XY onto Unity XZ at 0.6 scene units per Core unit and interpolates stable-ID visual instances. The grounded first-person observer reads snapshots and submits the existing local research interventions. The Unity adapter references Core and the existing Input System. Core still references only netstandard. R6SceneBuilder regenerates the separate scene with a stable GUID and single enabled Build Settings entry. The bootstrap and 2D research scenes remain available.
+
+## R7 embodied player
+
+R7 adds one human controller alongside eight autonomous NPCs. Core maps tick input to intents and shares movement bounds, resource contention, inventory consumption, rest, and atomic voluntary barter. Unity displays own state and local offers. R6 retains the separate research observer.
