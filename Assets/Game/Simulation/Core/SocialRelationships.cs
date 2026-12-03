@@ -48,18 +48,8 @@ namespace Game.Simulation.Core
             return copy;
         }
 
-        internal void Learn(long tick, long id, SocialExperience outcome, int affinityWeight, bool helpChannel)
+        internal void Learn(long tick, long id, SocialExperience outcome, int affinityWeight)
         {
-            ref long latest = ref LastExchange;
-            switch (outcome)
-            {
-                case SocialExperience.Help: latest = ref LastHelp; break;
-                case SocialExperience.Declined: latest = ref (helpChannel ? ref LastDecline : ref LastPlayerDecline); break;
-                case SocialExperience.Unfulfilled: latest = ref LastUnfulfilled; break;
-            }
-            if (id <= latest)
-                return;
-            latest = id;
             if (Evidence.Count == EvidenceLimit)
                 Evidence.RemoveAt(0);
             Evidence.Add(new SocialEvidence(tick, id, outcome));
@@ -80,6 +70,10 @@ namespace Game.Simulation.Core
     {
         private readonly Dictionary<int, Dictionary<int, SocialRelationship>> relationships =
             new Dictionary<int, Dictionary<int, SocialRelationship>>();
+        // Repeatable failures live only as long as their validated trade offer. Acceptance consumes
+        // the trade offer, and every resolved help offer is removed, so those events cannot replay.
+        private readonly Dictionary<int, HashSet<(int Responder, SocialExperience Outcome)>> tradeRefusals =
+            new Dictionary<int, HashSet<(int, SocialExperience)>>();
 
         public bool SocialEnabled { get; private set; }
         public bool SocialInfluence { get; private set; }
@@ -97,7 +91,10 @@ namespace Game.Simulation.Core
             if (HumanPlayerId == 0)
                 throw new InvalidOperationException("A traveler world is required.");
             if (!SocialEnabled)
+            {
+                ClearLegacyOfferBeliefs();
                 SocialEnabled = SocialInfluence = true;
+            }
         }
 
         public SocialRelationship GetRelationship(int owner, int peer) => FindRelationship(owner, peer)?.Snapshot();
@@ -118,22 +115,34 @@ namespace Game.Simulation.Core
             if (record.Accepted)
                 ObservePair(record.ProposerId, record.ResponderId, record.Tick, record.OfferId, SocialExperience.Exchange);
             else if (record.Reason == TradeOutcomeReason.RefusedInsufficientUtility)
-                ObservePair(record.ProposerId, record.ResponderId, record.Tick, record.OfferId, SocialExperience.Declined);
+                ObserveTradeRefusal(record.ProposerId, record.ResponderId, record.Tick, record.OfferId, SocialExperience.Declined);
             else if (record.Reason == TradeOutcomeReason.RefusedInsufficientStock ||
                      record.Reason == TradeOutcomeReason.RefusedInsufficientCapacity)
-                ObservePair(record.ProposerId, record.ResponderId, record.Tick, record.OfferId, SocialExperience.Unfulfilled);
+                ObserveTradeRefusal(record.ProposerId, record.ResponderId, record.Tick, record.OfferId, SocialExperience.Unfulfilled);
         }
 
-        private void ObservePair(int first, int second, long tick, long eventId, SocialExperience outcome,
-            bool helpChannel = false)
+        private void ObserveTradeRefusal(int proposer, int responder, long tick, long offer, SocialExperience outcome)
+        {
+            if (RememberTradeRefusal(proposer, responder, outcome))
+                ObservePair(proposer, responder, tick, offer, outcome);
+        }
+
+        private bool RememberTradeRefusal(int proposer, int responder, SocialExperience outcome)
+        {
+            if (!tradeRefusals.TryGetValue(proposer, out var refusals))
+                tradeRefusals.Add(proposer, refusals = new HashSet<(int, SocialExperience)>());
+            return refusals.Add((responder, outcome));
+        }
+
+        private void ObservePair(int first, int second, long tick, long eventId, SocialExperience outcome)
         {
             if (first == second || FindAgentIndex(first) < 0 || FindAgentIndex(second) < 0)
                 return;
-            Learn(first, second, tick, eventId, outcome, helpChannel);
-            Learn(second, first, tick, eventId, outcome, helpChannel);
+            Learn(first, second, tick, eventId, outcome);
+            Learn(second, first, tick, eventId, outcome);
         }
 
-        private void Learn(int owner, int peer, long tick, long eventId, SocialExperience outcome, bool helpChannel)
+        private void Learn(int owner, int peer, long tick, long eventId, SocialExperience outcome)
         {
             if (owner == HumanPlayerId)
                 return;
@@ -146,7 +155,7 @@ namespace Game.Simulation.Core
             var self = agents[FindAgentIndex(owner)];
             int affinity = self.Needs.Hunger * self.Weights.HungerWeight >= 0.35 ||
                 self.Needs.Fatigue * self.Weights.FatigueWeight >= 0.55 ? 2 : 1;
-            relationship.Learn(tick, eventId, outcome, affinity, helpChannel);
+            relationship.Learn(tick, eventId, outcome, affinity);
         }
     }
 }

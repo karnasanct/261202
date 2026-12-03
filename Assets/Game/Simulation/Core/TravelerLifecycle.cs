@@ -38,6 +38,7 @@ namespace Game.Simulation.Core
             hasExploreTarget = RemoveAt(hasExploreTarget, index);
             exploreTargets = RemoveAt(exploreTargets, index);
             lastRefusedOfferId = RemoveAt(lastRefusedOfferId, index);
+            tradeRefusals.Remove(HumanPlayerId);
             intendedPeer = 0;
             previousMovement = default;
             withdrawOffer = completingAction = false;

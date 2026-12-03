@@ -10,7 +10,8 @@ namespace Game.Simulation.Core
     {
         private const int SaveMagic = 0x38365254;
         private const int SaveVersion = 1;
-        private const int SocialSaveVersion = 3;
+        private const int LegacySocialSaveVersion = 3;
+        private const int SocialSaveVersion = 4;
         private const int MaxSaveBytes = 16 * 1024 * 1024;
         private const int MaxEntries = 10_000;
 
@@ -20,12 +21,14 @@ namespace Game.Simulation.Core
         {
             if (HumanPlayerId == 0)
                 throw new InvalidOperationException("This slot supports the built-in playable scenario.");
-            byte[] payload = CapturePayload();
+            int version = SocialEnabled ? SocialSaveVersion : SaveVersion;
+            byte[] payload = CapturePayload(version);
+            Require(payload.Length <= MaxSaveBytes, "Save exceeds the supported size.");
             using var sha = SHA256.Create();
             using var output = new MemoryStream();
             using var writer = new BinaryWriter(output);
             writer.Write(SaveMagic);
-            writer.Write(SocialEnabled ? SocialSaveVersion : SaveVersion);
+            writer.Write(version);
             writer.Write(payload.Length);
             writer.Write(sha.ComputeHash(payload));
             writer.Write(payload);
@@ -42,7 +45,8 @@ namespace Game.Simulation.Core
                 using var reader = new BinaryReader(input);
                 Require(reader.ReadInt32() == SaveMagic, "Unknown save format.");
                 int version = reader.ReadInt32();
-                Require(version == SaveVersion || version == SocialSaveVersion, "Unsupported save version.");
+                Require(version == SaveVersion || version == LegacySocialSaveVersion || version == SocialSaveVersion,
+                    "Unsupported save version.");
                 int size = reader.ReadInt32();
                 Require(size >= 0 && size <= MaxSaveBytes && input.Length == 44L + size, "Truncated or invalid save length.");
                 byte[] checksum = reader.ReadBytes(32);
@@ -50,8 +54,10 @@ namespace Game.Simulation.Core
                 using var sha = SHA256.Create();
                 Require(checksum.SequenceEqual(sha.ComputeHash(payload)), "Save checksum mismatch.");
                 using var decoded = new BinaryReader(new MemoryStream(payload, false));
-                var world = ReadPayload(decoded, version == SocialSaveVersion);
-                Require(payload.SequenceEqual(world.CapturePayload()), "Invalid or noncanonical save state.");
+                var world = ReadPayload(decoded, version);
+                Require(payload.SequenceEqual(world.CapturePayload(version)), "Invalid or noncanonical save state.");
+                if (version == LegacySocialSaveVersion)
+                    world.UpgradeLegacySocialState();
                 return world;
             }
             catch (Exception exception) when (exception is EndOfStreamException || exception is ArgumentException ||
@@ -61,7 +67,7 @@ namespace Game.Simulation.Core
             }
         }
 
-        private byte[] CapturePayload()
+        private byte[] CapturePayload(int version)
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
@@ -127,11 +133,11 @@ namespace Game.Simulation.Core
             writer.Write(actionEnd);
             writer.Write(intendedPeer);
             if (SocialEnabled)
-                WriteSocial(writer);
+                WriteSocial(writer, version == LegacySocialSaveVersion);
             return stream.ToArray();
         }
 
-        private static SimulationWorld ReadPayload(BinaryReader reader, bool social)
+        private static SimulationWorld ReadPayload(BinaryReader reader, int version)
         {
             int seed = reader.ReadInt32();
             int startingPopulation = ReadCount(reader, MaxEntries - 1);
@@ -237,14 +243,15 @@ namespace Game.Simulation.Core
             Require(activeAction ? world.actionEnd > tick && world.actionEnd - tick < ActionTicks
                 : world.playerAction.Kind == PlayerCommand.None && world.actionEnd == 0, "Invalid pending player action.");
             Require(world.playerInput.Kind != PlayerCommand.Move &&
+                (version == SocialSaveVersion || !IsHelpCommand(world.playerInput.Kind)) &&
                 (world.IsTravelerPresent || (world.playerInput.Kind == PlayerCommand.None &&
                     !activeAction && world.intendedPeer == 0 && world.playerMovement.Equals(default(WorldPosition)))),
                 "An absent traveler cannot issue commands.");
             Require(world.intendedPeer == 0 || (world.intendedPeer != world.HumanPlayerId &&
                 ids.Contains(world.intendedPeer)), "Invalid addressed offer.");
             Require(world.GetSnapshot().VerifyConservation(out _, out _), "Resource ledger does not balance.");
-            if (social)
-                world.ReadSocial(reader, ids);
+            if (version != SaveVersion)
+                world.ReadSocial(reader, ids, version == LegacySocialSaveVersion);
             return world;
         }
 

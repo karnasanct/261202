@@ -396,7 +396,9 @@ namespace Game.Simulation.Core
             foodSources = copy;
             SyncRenewalClocks(ResourceKind.Food, copy.Select(source => source.Id));
             double newTotal = SumFoodSources(foodSources);
-            if (Tick == 0)
+            // Before interventions, tick-zero replacement configures the initial scenario.
+            // Once stock has been adjusted explicitly, preserve that baseline and log the delta.
+            if (Tick == 0 && debugFoodInjections == 0 && debugFoodRemovals == 0)
             {
                 initialWorldFood = newTotal;
             }
@@ -427,7 +429,7 @@ namespace Game.Simulation.Core
             fuelSources = copy;
             SyncRenewalClocks(ResourceKind.Fuel, copy.Select(source => source.Id));
             int newTotal = SumFuelSources(fuelSources);
-            if (Tick == 0)
+            if (Tick == 0 && debugFuelInjections == 0 && debugFuelRemovals == 0)
             {
                 initialWorldFuel = newTotal;
             }
@@ -573,6 +575,7 @@ namespace Game.Simulation.Core
             if (foodSources.Length == 0 && populateDefaultWorld)
             {
                 foodSources = CreateInitialFoodSources();
+                SyncRenewalClocks(ResourceKind.Food, foodSources.Select(source => source.Id));
                 debugFoodInjections += SumFoodSources(foodSources);
             }
             else
@@ -672,6 +675,7 @@ namespace Game.Simulation.Core
                 a.PerceptionRadius, a.Decision, a.MemoryCount, a.Inventory, a.Skills,
                 offer, a.LastTradeReason, a.TradeCooldownTicks);
             agents = nextAgents;
+            tradeRefusals.Remove(proposerId);
             return offer;
         }
 
@@ -762,6 +766,7 @@ namespace Game.Simulation.Core
                 nextResponderInv, responder.Skills, responder.ActiveOffer, TradeOutcomeReason.AcceptedAndCommitted, DefaultTradeCooldownTicks);
 
             agents = nextAgents;
+            tradeRefusals.Remove(offer.ProposerId);
             AccountTradeTransfer(offer);
             RecordTrade(new TradeRecord(Tick, offer.OfferId, offer.ProposerId, responderId,
                 offer.OfferedKind, offer.OfferedQuantity, offer.RequestedKind, offer.RequestedQuantity,
@@ -812,6 +817,7 @@ namespace Game.Simulation.Core
 
             var visibleFood = disabledCount == 0 ? foodSources : Array.FindAll(foodSources, source => !IsDisabled(ResourceKind.Food, source.Id));
             var visibleFuel = disabledCount == 0 ? fuelSources : Array.FindAll(fuelSources, source => !IsDisabled(ResourceKind.Fuel, source.Id));
+            int visibleOfferRecipient = intendedPeer;
             // Phase 1 & 2: Snapshot-consistent perception, memory update, and pure intent generation.
             for (int i = 0; i < count; i++)
             {
@@ -831,7 +837,9 @@ namespace Game.Simulation.Core
                     resourceCirculationEnabled ? spatialGrid : null,
                     memory,
                     observationBuffer,
-                    useTickStartPositions: true);
+                     useTickStartPositions: true,
+                     useLegacyPeerOrder: HumanPlayerId == 0,
+                     hiddenOfferProposer: agent.Id == visibleOfferRecipient ? 0 : HumanPlayerId);
 
                 double perceivedSafety = PerceptionSystem.ComputePerceivedSafety(
                     agent.Position, agent.Weights, observationBuffer, memory);
@@ -862,9 +870,6 @@ namespace Game.Simulation.Core
                     GetLocalRelationships(agent.Id),
                     SocialEnabled ? TicksPerSecond : 0);
 
-                if (HumanPlayerId != 0 && agent.Id != intendedPeer)
-                    HideAddressedPlayerOffer();
-
                 intentScratch[i] = agent.Id == HumanPlayerId && HumanPlayerId != 0
                     ? DecidePlayer(observedSelf, nextTick)
                     : cognitionPolicy.Decide(
@@ -876,8 +881,8 @@ namespace Game.Simulation.Core
                     nextTick,
                     hasExploreTarget[i],
                     exploreTargets[i]);
-                if (SocialEnabled)
-                    SuggestHelpRequest(observedSelf, intentScratch[i], nextTick);
+                if (SocialEnabled && SuggestHelpRequest(observedSelf, intentScratch[i], nextTick))
+                    intentScratch[i] = HoldForHelp(observedSelf, intentScratch[i]);
             }
 
             // Phase 3: Authoritative validation, conflict resolution, consumption, atomic barter, and publish.
@@ -1050,7 +1055,10 @@ namespace Game.Simulation.Core
                         if (PerceptionSystem.DistanceSquared(agent.Position, rest.Position) <= rest.Radius * rest.Radius)
                         {
                             fatigue -= FatigueRecoveryPerTick;
-                            if (resourceCirculationEnabled && workingInventoriesScratch[i].Fuel >= 1 && fatigue >= 0.35d)
+                            // A player rest action can spend fuel once, on its completion tick.
+                            bool canUseFuel = agent.Id != HumanPlayerId || completingAction;
+                            if (canUseFuel && resourceCirculationEnabled &&
+                                workingInventoriesScratch[i].Fuel >= 1 && fatigue >= 0.35d)
                             {
                                 workingInventoriesScratch[i] = workingInventoriesScratch[i].WithDelta(ResourceKind.Fuel, -1);
                                 fuelConsumed += 1;
@@ -1079,7 +1087,10 @@ namespace Game.Simulation.Core
             {
                 ResolveVoluntaryBarter(count, nextTick, nextNeedsArray);
                 if (SocialEnabled)
-                    ResolveHelp(nextTick, nextNeedsArray);
+                {
+                    var reply = ApplyPlayerHelpCommand(nextTick);
+                    ResolveHelp(nextTick, nextNeedsArray, reply);
+                }
             }
 
             // 3E. Build final AgentState array and publish atomically.
@@ -1131,6 +1142,12 @@ namespace Game.Simulation.Core
 
         private void PublishAgents(AgentState[] nextAgents)
         {
+            if (tradeRefusals.Count > 0)
+            {
+                for (int i = 0; i < agents.Length; ++i)
+                    if (agents[i].ActiveOffer.OfferId != nextAgents[i].ActiveOffer.OfferId)
+                        tradeRefusals.Remove(agents[i].Id);
+            }
             nextAgentBuffer = agents;
             agents = nextAgents;
         }

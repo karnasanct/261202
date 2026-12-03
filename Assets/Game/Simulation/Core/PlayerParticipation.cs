@@ -3,7 +3,11 @@ using System.Collections.Generic;
 
 namespace Game.Simulation.Core
 {
-    public enum PlayerCommand { None, GatherFood, GatherFuel, Eat, Rest, ProposeFood, ProposeFuel, Accept, Refuse, Cancel, Move }
+    public enum PlayerCommand
+    {
+        None, GatherFood, GatherFuel, Eat, Rest, ProposeFood, ProposeFuel, Accept, Refuse, Cancel, Move,
+        RequestHelp, OfferHelp, AcceptHelp, RefuseHelp
+    }
 
     public sealed partial class SimulationWorld
     {
@@ -59,7 +63,10 @@ namespace Game.Simulation.Core
 
         public bool QueuePlayerCommand(PlayerCommand command, int target = 0, long offer = 0)
         {
-            if (!IsTravelerPresent || command <= PlayerCommand.None || command > PlayerCommand.Cancel ||
+            // One command crosses the tick boundary. The first wins unless Cancel replaces it.
+            if (!IsTravelerPresent ||
+                (!(command > PlayerCommand.None && command <= PlayerCommand.Cancel) &&
+                 !(SocialEnabled && IsHelpCommand(command))) ||
                 (playerInput.Kind != PlayerCommand.None && command != PlayerCommand.Cancel))
                 return false;
             playerInput = (command, target, offer);
@@ -87,6 +94,7 @@ namespace Game.Simulation.Core
         {
             var input = playerInput;
             playerInput = default;
+            playerHelpCommand = default;
             completingAction = false;
             withdrawOffer = false;
             var position = self.Position;
@@ -122,6 +130,17 @@ namespace Game.Simulation.Core
                 return idle;
             }
 
+            if (IsHelpCommand(input.Kind))
+            {
+                if (playerAction.Kind == PlayerCommand.None)
+                {
+                    playerHelpCommand = input;
+                    return idle;
+                }
+                RecordPlayer(tick, input, "Finish or cancel the current action.");
+                input = default;
+            }
+
             if (input.Kind >= PlayerCommand.ProposeFood)
             {
                 if (playerAction.Kind != PlayerCommand.None)
@@ -153,7 +172,7 @@ namespace Game.Simulation.Core
                     if (input.Kind == PlayerCommand.Refuse)
                     {
                         if (SocialEnabled)
-                            ObservePair(offer.ProposerId, HumanPlayerId, tick, offer.OfferId, SocialExperience.Declined);
+                            ObserveTradeRefusal(offer.ProposerId, HumanPlayerId, tick, offer.OfferId, SocialExperience.Declined);
                         RecordPlayer(tick, input, "You declined the offer.");
                         return idle;
                     }
@@ -201,7 +220,8 @@ namespace Game.Simulation.Core
             }
 
             completingAction = tick == actionEnd;
-            return completingAction ? PlayerIntent(action, playerAction.Target, position) : idle;
+            return completingAction || action == AgentActionType.Rest
+                ? PlayerIntent(action, playerAction.Target, position) : idle;
         }
 
         private AgentActionType ValidatePlayerAction(AgentState self, PlayerCommand command, int id)
@@ -248,17 +268,6 @@ namespace Game.Simulation.Core
                 RecordPlayer(tick, playerAction, success ? "Action complete." : "Another agent took the available stock.");
                 playerAction = default;
                 actionEnd = 0;
-            }
-        }
-
-        private void HideAddressedPlayerOffer()
-        {
-            var peers = observationBuffer.VisiblePeers;
-            for (int i = 0; i < peers.Count; ++i)
-            {
-                var peer = peers[i];
-                if (peer.PeerId == HumanPlayerId && peer.AdvertisedOffer.IsValid)
-                    peers[i] = new PeerObservation(peer.PeerId, peer.Position, TradeOffer.None);
             }
         }
 

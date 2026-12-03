@@ -13,7 +13,10 @@
 | R7 | Embodied Player & World Interaction | Director approved progression. |
 | R8 | Persistent World & Traveler Lifecycle | Director Live QA approved. |
 | R9 | Social Cognition & Relationships | Director approved progression after the NPC movement speed patch. |
+| A1 | Independent Architecture Audit of R0–R9 at `5704c6b` | Complete. F01–F06 and F10 selected for A2. |
+| A2 | Foundation Hardening and Director acceptance | Complete. See the verification ledger for residual findings and video evidence. |
+| V0 | Vertical Slice Design | Current. Design scope and Director decisions precede V1 implementation. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 
-**Next checkpoint** — R0–R9 Independent Architecture Audit.
+**Foundation phase complete.** R0–R9 and A1–A2 are accepted.

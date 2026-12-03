@@ -135,6 +135,7 @@ namespace Game.Simulation.Core
         private int[] agentCells = Array.Empty<int>();
         private int[] orderedIndices = Array.Empty<int>();
         private WorldPosition[] orderedPositions = Array.Empty<WorldPosition>();
+        private double[] nearestDistances = Array.Empty<double>();
 
         public void Rebuild(AgentState[] agents, double worldWidth, double worldHeight, double cellSize)
         {
@@ -181,13 +182,19 @@ namespace Game.Simulation.Core
             }
         }
 
+        // Historical cell traversal for legacy replay and its reference fixture.
         public void QueryPeers(
             int selfIndex,
             WorldPosition origin,
             double radius,
             AgentState[] agents,
             List<PeerObservation> output,
-            int maxPeers) => QueryPeers(selfIndex, origin, radius, agents, output, maxPeers, false);
+            int maxPeers) => QueryPeers(selfIndex, origin, radius, agents, output, maxPeers, false,
+                useLegacyPeerOrder: true);
+
+        public void QueryNearestPeers(int selfIndex, WorldPosition origin, double radius, AgentState[] agents,
+            List<PeerObservation> output, int maxPeers) =>
+            QueryPeers(selfIndex, origin, radius, agents, output, maxPeers, false);
 
         internal void QueryPeers(
             int selfIndex,
@@ -196,10 +203,18 @@ namespace Game.Simulation.Core
             AgentState[] agents,
             List<PeerObservation> output,
             int maxPeers,
-            bool useTickStartPositions)
+            bool useTickStartPositions,
+            bool useLegacyPeerOrder = false,
+            int hiddenOfferProposer = 0)
         {
-            if (cols <= 0 || rows <= 0 || agents.Length <= 1)
+            if (!useLegacyPeerOrder)
+                output.Clear();
+            if (cols <= 0 || rows <= 0 || agents.Length <= 1 || maxPeers <= 0)
                 return;
+
+            maxPeers = Math.Min(maxPeers, agents.Length - 1);
+            if (!useLegacyPeerOrder && nearestDistances.Length < maxPeers)
+                nearestDistances = new double[maxPeers];
 
             double radiusSq = radius * radius;
             int minCx = ClampCell((int)((origin.X - radius) * inverseCellSize), cols);
@@ -220,16 +235,51 @@ namespace Game.Simulation.Core
                         if (idx == selfIndex)
                             continue;
                         var position = useTickStartPositions ? orderedPositions[slot] : agents[idx].Position;
-                        if (!(PerceptionSystem.DistanceSquared(origin, position) <= radiusSq))
+                        double distanceSq = PerceptionSystem.DistanceSquared(origin, position);
+                        if (!(distanceSq <= radiusSq))
+                            continue;
+                        if (!useLegacyPeerOrder && output.Count == maxPeers &&
+                            distanceSq > nearestDistances[maxPeers - 1])
                             continue;
 
                         ref readonly var peer = ref agents[idx];
-                        output.Add(new PeerObservation(peer.Id, position, peer.ActiveOffer));
-                        if (output.Count >= maxPeers)
-                            return;
+                        var offer = peer.Id == hiddenOfferProposer ? TradeOffer.None : peer.ActiveOffer;
+                        var observation = new PeerObservation(peer.Id, position, offer);
+                        if (useLegacyPeerOrder)
+                        {
+                            output.Add(observation);
+                            if (output.Count >= maxPeers)
+                                return;
+                        }
+                        else
+                        {
+                            InsertNearest(output, observation, distanceSq, maxPeers);
+                        }
                     }
                 }
             }
+        }
+
+        // The list stays sorted and never grows past the observation cap.
+        private void InsertNearest(List<PeerObservation> output, PeerObservation candidate,
+            double distanceSq, int maxPeers)
+        {
+            int index = output.Count;
+            while (index > 0)
+            {
+                double peerDistanceSq = nearestDistances[index - 1];
+                if (peerDistanceSq < distanceSq ||
+                    (peerDistanceSq == distanceSq && output[index - 1].PeerId < candidate.PeerId))
+                    break;
+                index--;
+            }
+            if (index == maxPeers)
+                return;
+            if (output.Count == maxPeers)
+                output.RemoveAt(maxPeers - 1);
+            Array.Copy(nearestDistances, index, nearestDistances, index + 1, output.Count - index);
+            nearestDistances[index] = distanceSq;
+            output.Insert(index, candidate);
         }
 
         private int GetCellIndex(WorldPosition pos)
@@ -380,7 +430,9 @@ namespace Game.Simulation.Core
             LocalSpatialGrid spatialGrid,
             AgentMemory memory,
             AgentObservationBuffer buffer,
-            bool useTickStartPositions)
+            bool useTickStartPositions,
+            bool useLegacyPeerOrder = false,
+            int hiddenOfferProposer = 0)
         {
             buffer.Clear();
             double radiusSq = perceptionRadius * perceptionRadius;
@@ -416,7 +468,8 @@ namespace Game.Simulation.Core
             if (allAgents != null && spatialGrid != null && selfIndex >= 0)
             {
                 spatialGrid.QueryPeers(selfIndex, agentPosition, perceptionRadius, allAgents,
-                    buffer.VisiblePeers, AgentObservationBuffer.MaxObservedPeers, useTickStartPositions);
+                    buffer.VisiblePeers, AgentObservationBuffer.MaxObservedPeers, useTickStartPositions,
+                    useLegacyPeerOrder, hiddenOfferProposer);
             }
 
             // 1. Decay old beliefs before recording fresh observations.

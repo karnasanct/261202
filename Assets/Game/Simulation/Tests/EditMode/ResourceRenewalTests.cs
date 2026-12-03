@@ -6,6 +6,67 @@ namespace Game.Simulation.Tests.EditMode
 {
     public sealed class ResourceRenewalTests
     {
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void TickZeroReplacementKeepsActualStockAndEarlierInterventions(bool injectFood, bool injectFuel)
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            var location = new WorldPosition(70, 70);
+            world.SetFoodSources(new FoodSourceState(7, location, 3, 10));
+            world.SetFuelSources(new FuelSourceState(7, location, 5, 10));
+            if (injectFood) world.ReplenishFoodSource(7, 2);
+            else world.RemoveFoodSource(7);
+            if (injectFuel) world.ReplenishFuelSource(7, 2);
+            else world.RemoveFuelSource(7);
+            world.SetFoodSources(new FoodSourceState(8, location, 1, 8));
+            world.SetFuelSources(new FuelSourceState(8, location, 6, 8));
+
+            var ledger = world.GetLedgerSnapshot();
+            Assert.That(ledger.InitialWorldFood, Is.EqualTo(3));
+            Assert.That(ledger.InitialInventoryFood, Is.EqualTo(1));
+            Assert.That(ledger.DebugFoodInjections, Is.EqualTo(injectFood ? 2 : 1));
+            Assert.That(ledger.DebugFoodRemovals, Is.EqualTo(injectFood ? 4 : 3));
+            Assert.That(ledger.InitialWorldFuel, Is.EqualTo(5));
+            Assert.That(ledger.InitialInventoryFuel, Is.EqualTo(1));
+            Assert.That(ledger.DebugFuelInjections, Is.EqualTo(injectFuel ? 2 : 6));
+            Assert.That(ledger.DebugFuelRemovals, Is.EqualTo(injectFuel ? 1 : 5));
+            var restored = SimulationWorld.RestoreSave(world.CaptureSave());
+            for (int tick = 0; tick <= 12; ++tick)
+            {
+                Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+                Assert.That(world.CaptureSave(), Is.EqualTo(restored.CaptureSave()));
+                world.Step();
+                restored.Step();
+            }
+        }
+
+        [Test]
+        public void RecreatingAllFoodSitesRestartsUsableRenewalClocksAndSavesPartialProgress()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            var sites = world.GetSnapshot().FoodSources;
+            foreach (var site in sites)
+                Assert.That(world.RemoveFoodSource(site.Id), Is.True);
+            world.Step();
+            world.ReplenishAllFoodSources();
+            Assert.That(world.GetSnapshot().SourceOperations.Count(source => source.Kind == ResourceKind.Food),
+                Is.EqualTo(sites.Count));
+            var siteId = sites[0].Id;
+            Assert.That(world.DepleteSource(ResourceKind.Food, siteId), Is.True);
+            world.Step();
+            var restored = SimulationWorld.RestoreSave(world.CaptureSave());
+            for (int tick = 2; tick <= 5; ++tick)
+            {
+                Assert.That(world.GetSnapshot().FoodSources.Single(site => site.Id == siteId).Quantity,
+                    Is.EqualTo(tick == 5 ? 1 : 0));
+                Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+                Assert.That(world.CaptureSave(), Is.EqualTo(restored.CaptureSave()));
+                world.Step();
+                restored.Step();
+            }
+        }
+
         [Test]
         public void DisabledSuspendedAndFullSitesDoNotBankProduction()
         {

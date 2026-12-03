@@ -6,12 +6,18 @@ namespace Game.Simulation.Core
 {
     public sealed partial class SimulationWorld
     {
-        private void WriteSocial(BinaryWriter writer)
+        private long legacyReplyId;
+        private bool legacyReplyAccept;
+
+        private void WriteSocial(BinaryWriter writer, bool legacy)
         {
             writer.Write(SocialInfluence);
             writer.Write(nextHelpId);
-            writer.Write(humanReplyId);
-            writer.Write(humanReplyAccept);
+            if (legacy)
+            {
+                writer.Write(legacyReplyId);
+                writer.Write(legacyReplyAccept);
+            }
             writer.Write(helpOffers.Count);
             foreach (var offer in helpOffers.Values)
             {
@@ -42,11 +48,14 @@ namespace Game.Simulation.Core
                 writer.Write(relationship.Affinity);
                 writer.Write(relationship.Misses);
                 writer.Write(relationship.LastTick);
-                writer.Write(relationship.LastExchange);
-                writer.Write(relationship.LastHelp);
-                writer.Write(relationship.LastDecline);
-                writer.Write(relationship.LastUnfulfilled);
-                writer.Write(relationship.LastPlayerDecline);
+                if (legacy)
+                {
+                    writer.Write(relationship.LastExchange);
+                    writer.Write(relationship.LastHelp);
+                    writer.Write(relationship.LastDecline);
+                    writer.Write(relationship.LastUnfulfilled);
+                    writer.Write(relationship.LastPlayerDecline);
+                }
                 writer.Write(relationship.Evidence.Count);
                 foreach (var e in relationship.Evidence)
                 {
@@ -55,15 +64,32 @@ namespace Game.Simulation.Core
                     writer.Write((int)e.Outcome);
                 }
             }
+
+            if (legacy)
+                return;
+            writer.Write(tradeRefusals.Count);
+            foreach (var proposer in tradeRefusals.OrderBy(entry => entry.Key))
+            {
+                writer.Write(proposer.Key);
+                writer.Write(proposer.Value.Count);
+                foreach (var refusal in proposer.Value.OrderBy(entry => entry.Responder).ThenBy(entry => entry.Outcome))
+                {
+                    writer.Write(refusal.Responder);
+                    writer.Write((int)refusal.Outcome);
+                }
+            }
         }
 
-        private void ReadSocial(BinaryReader reader, HashSet<int> agentsAtSave)
+        private void ReadSocial(BinaryReader reader, HashSet<int> agentsAtSave, bool legacy)
         {
             SocialEnabled = true;
             SocialInfluence = reader.ReadBoolean();
             nextHelpId = ReadNonNegativeLong(reader);
-            humanReplyId = ReadNonNegativeLong(reader);
-            humanReplyAccept = reader.ReadBoolean();
+            if (legacy)
+            {
+                legacyReplyId = ReadNonNegativeLong(reader);
+                legacyReplyAccept = reader.ReadBoolean();
+            }
             int pending = ReadCount(reader, agentsAtSave.Count);
             var offerIds = new HashSet<long>();
             for (int i = 0; i < pending; ++i)
@@ -81,8 +107,8 @@ namespace Game.Simulation.Core
                 helpOffers.Add(sender, new HelpOffer(id, sender, recipient, kind, created, expires));
             }
 
-            Require(humanReplyId == 0 ? !humanReplyAccept : helpOffers.Values.Any(o =>
-                o.Id == humanReplyId && o.Recipient == HumanPlayerId), "Invalid pending help response.");
+            Require(legacyReplyId == 0 ? !legacyReplyAccept : helpOffers.Values.Any(o =>
+                o.Id == legacyReplyId && o.Recipient == HumanPlayerId), "Invalid pending help response.");
 
             int cooldowns = ReadCount(reader, agentsAtSave.Count);
             for (int i = 0; i < cooldowns; ++i)
@@ -110,13 +136,16 @@ namespace Game.Simulation.Core
                     Trust = ReadCount(reader, SocialRelationship.ScoreLimit),
                     Affinity = ReadCount(reader, SocialRelationship.ScoreLimit),
                     Misses = ReadCount(reader, 4),
-                    LastTick = ReadNonNegativeLong(reader),
-                    LastExchange = ReadNonNegativeLong(reader),
-                    LastHelp = ReadNonNegativeLong(reader),
-                    LastDecline = ReadNonNegativeLong(reader),
-                    LastUnfulfilled = ReadNonNegativeLong(reader),
-                    LastPlayerDecline = ReadNonNegativeLong(reader)
+                    LastTick = ReadNonNegativeLong(reader)
                 };
+                if (legacy)
+                {
+                    relationship.LastExchange = ReadNonNegativeLong(reader);
+                    relationship.LastHelp = ReadNonNegativeLong(reader);
+                    relationship.LastDecline = ReadNonNegativeLong(reader);
+                    relationship.LastUnfulfilled = ReadNonNegativeLong(reader);
+                    relationship.LastPlayerDecline = ReadNonNegativeLong(reader);
+                }
                 Require(relationship.LastTick <= Tick && relationship.LastExchange <= nextOfferId &&
                     relationship.LastHelp <= nextHelpId && relationship.LastDecline <= nextHelpId &&
                     relationship.LastUnfulfilled <= nextOfferId && relationship.LastPlayerDecline <= nextOfferId,
@@ -134,6 +163,84 @@ namespace Game.Simulation.Core
                 }
                 Require(evidenceCount > 0 && previousTick == relationship.LastTick, "Missing social evidence.");
                 peers.Add(peer, relationship);
+            }
+
+            if (!legacy)
+                ReadTradeRefusals(reader, agentsAtSave);
+        }
+
+        private void ReadTradeRefusals(BinaryReader reader, HashSet<int> agentsAtSave)
+        {
+            int proposers = ReadCount(reader, agents.Length);
+            for (int i = 0; i < proposers; ++i)
+            {
+                int proposer = reader.ReadInt32();
+                int index = FindAgentIndex(proposer);
+                Require(index >= 0 && agents[index].ActiveOffer.IsValid && !tradeRefusals.ContainsKey(proposer),
+                    "Invalid proposer for live trade refusals.");
+                int count = ReadCount(reader, (agentsAtSave.Count - 1) * 2);
+                Require(count > 0, "Empty trade refusal group.");
+                for (int j = 0; j < count; ++j)
+                {
+                    int responder = reader.ReadInt32();
+                    var outcome = ReadEnum<SocialExperience>(reader);
+                    Require(responder != proposer && agentsAtSave.Contains(responder) &&
+                        (proposer != HumanPlayerId || responder == intendedPeer) &&
+                        (outcome == SocialExperience.Declined || outcome == SocialExperience.Unfulfilled) &&
+                        RememberTradeRefusal(proposer, responder, outcome), "Invalid or duplicate trade refusal.");
+                }
+            }
+        }
+
+        private void UpgradeLegacySocialState()
+        {
+            // V3 stored per-pair high-water marks rather than exact identities. Keep its
+            // suppression rule only for offers already live at import. No evidence is added.
+            var activeOffers = agents.Where(agent => agent.ActiveOffer.IsValid)
+                .ToDictionary(agent => agent.Id, agent => agent.ActiveOffer.OfferId);
+            foreach (var owner in relationships)
+            foreach (var peer in owner.Value)
+            {
+                RestoreLegacyRefusals(owner.Key, peer.Key, peer.Value);
+                RestoreLegacyRefusals(peer.Key, owner.Key, peer.Value);
+            }
+
+            void RestoreLegacyRefusals(int proposer, int responder, SocialRelationship opinion)
+            {
+                if (!activeOffers.TryGetValue(proposer, out long id) ||
+                    (proposer == HumanPlayerId && responder != intendedPeer))
+                    return;
+                if (id <= opinion.LastPlayerDecline)
+                    RememberTradeRefusal(proposer, responder, SocialExperience.Declined);
+                if (id <= opinion.LastUnfulfilled)
+                    RememberTradeRefusal(proposer, responder, SocialExperience.Unfulfilled);
+            }
+
+            // A previously queued normal action (including Cancel) keeps the single command slot.
+            if (legacyReplyId != 0 && playerInput.Kind == PlayerCommand.None)
+            {
+                var offer = helpOffers.Values.Single(entry => entry.Id == legacyReplyId);
+                playerInput = (legacyReplyAccept ? PlayerCommand.AcceptHelp : PlayerCommand.RefuseHelp,
+                    offer.Sender, offer.Id);
+            }
+            ClearLegacyOfferBeliefs();
+        }
+
+        private void ClearLegacyOfferBeliefs()
+        {
+            var offer = Player.ActiveOffer;
+            for (int i = 0; i < agents.Length; ++i)
+            {
+                var memory = memories[i];
+                for (int j = 0; j < memory.Count; ++j)
+                {
+                    var entry = memory.Entries[j];
+                    if (entry.Kind == WorldEntityKind.Peer && entry.EntityId == HumanPlayerId &&
+                        entry.LastKnownValue != 0 && (agents[i].Id != intendedPeer || !offer.IsValid ||
+                            entry.LastKnownValue != (double)offer.OfferId))
+                        memory.Upsert(new MemoryEntry(entry.Kind, entry.EntityId, entry.LastSeenPosition,
+                            entry.LastObservedTick, entry.Confidence, 0));
+                }
             }
         }
     }

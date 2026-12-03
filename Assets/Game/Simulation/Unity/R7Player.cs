@@ -6,7 +6,8 @@ using UnityEngine.InputSystem;
 
 namespace Game.Simulation.Unity
 {
-    [DefaultExecutionOrder(-60)]
+    // The host advances first, then R6World updates visible markers, then input aims at that frame.
+    [DefaultExecutionOrder(-40)]
     public sealed class R7Player : MonoBehaviour
     {
         [SerializeField] private Camera viewCamera;
@@ -98,18 +99,21 @@ namespace Game.Simulation.Unity
                 (host != null ? "\n" + (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback) : "");
             if (host != null && host.Social && world.SocialFeedback.Length > 0)
                 status.text += "\n" + world.SocialFeedback;
-            UpdateContext();
         }
 
         private void Update()
         {
             if (world == null)
                 return;
+            transform.position = Vector3.Lerp(from, destination,
+                (Time.unscaledTime - blendStart) * world.TicksPerSecond);
             var keyboard = Keyboard.current;
             var mouse = Mouse.current;
             if (keyboard == null)
             {
                 world.SetPlayerMovement(default);
+                if (world.IsTravelerPresent)
+                    UpdateContext();
                 return;
             }
 
@@ -143,11 +147,6 @@ namespace Game.Simulation.Unity
                     }
                     return;
                 }
-                if (keyboard.lKey.wasPressedThisFrame)
-                {
-                    world.TryDepart(out lifecycleFeedback);
-                    return;
-                }
             }
 
             if (keyboard.escapeKey.wasPressedThisFrame)
@@ -174,6 +173,13 @@ namespace Game.Simulation.Unity
                 motion = transform.TransformDirection(local.normalized);
             }
             world.SetPlayerMovement(new WorldPosition(motion.x * 0.65, motion.z * 0.65));
+            if (host != null && keyboard.lKey.wasPressedThisFrame)
+            {
+                world.TryDepart(out lifecycleFeedback);
+                return;
+            }
+
+            UpdateContext();
 
             if (keyboard.xKey.wasPressedThisFrame)
                 world.QueuePlayerCommand(PlayerCommand.Cancel);
@@ -229,12 +235,6 @@ namespace Game.Simulation.Unity
         }
 
         public bool EatSelected() => inventoryOpen && foodSelected && world.QueuePlayerCommand(PlayerCommand.Eat);
-
-        private void LateUpdate()
-        {
-            if (world != null)
-                transform.position = Vector3.Lerp(from, destination, (Time.unscaledTime - blendStart) * world.TicksPerSecond);
-        }
 
         private void UpdateContext()
         {

@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using Game.Simulation.Core;
 using NUnit.Framework;
 
@@ -8,6 +11,169 @@ namespace Game.Simulation.Tests.EditMode
 {
     public sealed class SocialCognitionTests
     {
+        [Test]
+        public void ReversedTradeCompletionLearnsBothAndRejectsReplayAcrossSave()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            Register(world, 2, 60, 60, 0.52, 0.15, 3, 3);
+            Register(world, 3, 61, 60, 0.10, 0.15, 3, 3);
+            var older = world.PublishOffer(2, ResourceKind.Food, 1, ResourceKind.Fuel, 1);
+            var newer = world.PublishOffer(3, ResourceKind.Food, 1, ResourceKind.Fuel, 1);
+            Assert.That(world.TryCommitOffer(2, newer), Is.EqualTo(TradeOutcomeReason.AcceptedAndCommitted));
+            world = SimulationWorld.RestoreSave(world.CaptureSave());
+            Assert.That(world.TryCommitOffer(2, newer), Is.EqualTo(TradeOutcomeReason.RefusedExpiredOrStale));
+            Assert.That(world.TryCommitOffer(3, older), Is.EqualTo(TradeOutcomeReason.AcceptedAndCommitted));
+            var first = world.GetRelationship(2, 3);
+            var second = world.GetRelationship(3, 2);
+            Assert.That(first.RecentEvidence.Select(e => e.EventId), Is.EqualTo(new[] { newer.OfferId, older.OfferId }));
+            Assert.That(second.RecentEvidence.Select(e => e.EventId), Is.EqualTo(new[] { newer.OfferId, older.OfferId }));
+            Assert.That(first.Affinity, Is.GreaterThan(second.Affinity));
+            Assert.That(world.GetLedgerSnapshot().CompletedTrades, Is.EqualTo(2));
+            Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+        }
+
+        [Test]
+        public void ReversedHelpCompletionAndQueuedReplyContinueExactlyAcrossSave()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            world.SetFoodSources(new FoodSourceState(8, world.Player.Position, 2, 2));
+            world.SetFuelSources();
+            world.SetRestLocations();
+            world.QueuePlayerCommand(PlayerCommand.GatherFood, 8);
+            for (int i = 0; i < 10; ++i) world.Step();
+            Register(world, 2, 29, 27, 0.28, 0.12, 0, 0);
+            SeedIncomingRequest(world, 2);
+            var older = world.GetIncomingHelp(2);
+            Assert.That(world.CommunicateHelp(HelpKind.OfferFood, 2), Is.True);
+            world.Step();
+            world.Step();
+            Assert.That(world.Player.Inventory.Food, Is.EqualTo(1));
+            var first = world.GetRelationship(2, 1).RecentEvidence.Single();
+            Assert.That(first.EventId, Is.GreaterThan(older.Id));
+            Assert.That(first.Outcome, Is.EqualTo(SocialExperience.Help));
+
+            Assert.That(world.ReplyToHelp(2, older.Id, true), Is.True);
+            Assert.That(world.ReplyToHelp(2, older.Id, true), Is.False);
+            var restored = SimulationWorld.RestoreSave(world.CaptureSave());
+            world.Step();
+            restored.Step();
+            Assert.That(world.Player.Inventory.Food, Is.Zero);
+            Assert.That(world.GetRelationship(2, 1).RecentEvidence.Select(e => e.EventId),
+                Is.EqualTo(new[] { first.EventId, older.Id }));
+            Assert.That(world.GetRelationship(1, 2), Is.Null);
+            Assert.That(world.CaptureSave(), Is.EqualTo(restored.CaptureSave()));
+            Assert.That(restored.ReplyToHelp(2, older.Id, true), Is.True);
+            restored.Step();
+            Assert.That(restored.PlayerFeedback, Does.Contain("expired or changed"));
+            Assert.That(restored.Player.Inventory.Food, Is.Zero);
+            Assert.That(restored.GetRelationship(2, 1).RecentEvidence, Has.Count.EqualTo(2));
+            Assert.That(restored.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+        }
+
+        [Test]
+        public void BusyMovingInvalidAndExpiredHelpCommandsCannotTransfer()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            world.SetFoodSources();
+            world.SetFuelSources();
+            world.SetRestLocations(new RestLocationState(4, world.Player.Position, 3));
+            Register(world, 2, 29, 27, 0.29, 0.12, 0, 0);
+            Register(world, 3, 70, 70, 0.29, 0.12, 0, 0);
+            SeedIncomingRequest(world, 2);
+            long id = world.GetIncomingHelp(2).Id;
+
+            world.QueuePlayerCommand(PlayerCommand.Rest, 4);
+            world.Step();
+            world.ReplyToHelp(2, id, true);
+            world.Step();
+            Assert.That(world.PlayerFeedback, Does.Contain("current action"));
+            Assert.That(world.Player.CurrentAction, Is.EqualTo(AgentActionType.Rest));
+            Assert.That(world.GetIncomingHelp(2).Id, Is.EqualTo(id));
+
+            world.SetPlayerMovement(new WorldPosition(0.1, 0));
+            world.CommunicateHelp(HelpKind.OfferFood, 2);
+            world.Step();
+            Assert.That(world.PlayerFeedback, Does.Contain("Stop moving"));
+            Assert.That(world.PlayerActionTicksRemaining, Is.Zero);
+            world.SetPlayerMovement(default);
+            world.CommunicateHelp(HelpKind.OfferFood, 3);
+            world.Step();
+            Assert.That(world.PlayerFeedback, Does.Contain("check range"));
+            world.ReplyToHelp(2, id + 10, true);
+            world.Step();
+            Assert.That(world.PlayerFeedback, Does.Contain("expired or changed"));
+
+            while (world.Tick < 23) world.Step();
+            world.ReplyToHelp(2, id, true);
+            world.Step();
+            Assert.That(world.PlayerFeedback, Does.Contain("expired or changed"));
+            Assert.That(world.Player.Inventory.Food, Is.EqualTo(1));
+            Assert.That(world.GetRelationship(2, 1), Is.Null);
+            Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+        }
+
+        [Test]
+        public void PlayerRefusalIsLocalAndConsumesThePendingHelpOnlyOnce()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            Register(world, 2, 29, 27, 0.28, 0.12, 0, 0);
+            SeedIncomingRequest(world, 2);
+            long id = world.GetIncomingHelp(2).Id;
+            Assert.That(world.ReplyToHelp(2, id, false), Is.True);
+            Assert.That(world.GetIncomingHelp(2).Id, Is.EqualTo(id));
+            world.Step();
+            Assert.That(world.GetIncomingHelp(2).Id, Is.Zero);
+            Assert.That(world.GetRelationship(2, 1).RecentEvidence.Single().Outcome,
+                Is.EqualTo(SocialExperience.Declined));
+            Assert.That(world.GetRelationship(1, 2), Is.Null);
+            world.ReplyToHelp(2, id, false);
+            world.Step();
+            Assert.That(world.GetRelationship(2, 1).RecentEvidence, Has.Count.EqualTo(1));
+            Assert.That(world.Player.Inventory.Food, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void DensePerceptionSelectsNearestPeersByDistanceAndThenStableId()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            for (int id = 2; id <= 15; ++id)
+                Register(world, id, 10, 16 + id % 8, 0.1, 0.1, 0, 0);
+            Register(world, 42, 29, 27, 0.1, 0.1, 0, 0);
+            Register(world, 41, 28, 28, 0.1, 0.1, 0, 0);
+            Register(world, 16, 55, 27, 0.1, 0.1, 0, 0);
+            var agents = world.GetSnapshot().Agents.ToArray();
+            var grid = new LocalSpatialGrid();
+            grid.Rebuild(agents, world.WorldWidth, world.WorldHeight, PerceptionSystem.DefaultPerceptionRadius);
+            var peers = new List<PeerObservation>(AgentObservationBuffer.MaxObservedPeers);
+            grid.QueryNearestPeers(0, world.Player.Position, 22, agents, peers, AgentObservationBuffer.MaxObservedPeers);
+            Assert.That(peers, Has.Count.EqualTo(12));
+            Assert.That(peers.Take(2).Select(peer => peer.PeerId), Is.EqualTo(new[] { 41, 42 }));
+            Assert.That(peers.Select(peer => peer.PeerId), Has.No.Member(16));
+            world.Step();
+            Assert.That(world.GetAgentMemory(world.HumanPlayerId).Where(entry => entry.Kind == WorldEntityKind.Peer)
+                .Select(entry => entry.EntityId), Is.EqualTo(new[] { 41, 42 }));
+        }
+
+        [Test]
+        public void AddressedPlayerOfferIsVisibleToItsRecipientAndPrivateBeforeMemoryUpdates()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            world.SetFoodSources();
+            world.SetFuelSources();
+            world.SetRestLocations();
+            Register(world, 2, 29, 27, 0.10, 0.12, 0, 0);
+            Register(world, 3, 27, 27, 0.10, 0.12, 0, 0);
+            world.QueuePlayerCommand(PlayerCommand.ProposeFood, 2);
+            world.Step();
+            var id = world.Player.ActiveOffer.OfferId;
+            Assert.That(id, Is.Positive);
+            world.Step();
+            MemoryEntry Belief(int owner) => world.GetAgentMemory(owner).Single(e =>
+                e.Kind == WorldEntityKind.Peer && e.EntityId == world.HumanPlayerId);
+            Assert.That(Belief(2).LastKnownValue, Is.EqualTo(id));
+            Assert.That(Belief(3).LastKnownValue, Is.Zero);
+        }
+
         [Test]
         public void R9NpcPaceVariesByAgentAndActionAtTenTicksPerSecond()
         {
@@ -93,8 +259,14 @@ namespace Game.Simulation.Tests.EditMode
             int playerBefore = world.Player.Inventory.Food;
             Assert.That(world.CommunicateHelp(HelpKind.RequestFood, 2), Is.True);
             Assert.That(world.CommunicateHelp(HelpKind.RequestFood, 2), Is.False);
+            Assert.That(world.GetRelationship(2, 1), Is.Null);
+            Assert.That(world.SocialFeedback, Is.Empty);
             var saved = world.CaptureSave();
             var restored = SimulationWorld.RestoreSave(saved);
+            world.Step();
+            restored.Step();
+            Assert.That(world.Player.Inventory.Food, Is.EqualTo(playerBefore));
+            Assert.That(world.GetRelationship(2, 1), Is.Null);
             world.Step();
             restored.Step();
             Assert.That(restored.CaptureSave(), Is.EqualTo(world.CaptureSave()));
@@ -147,6 +319,7 @@ namespace Game.Simulation.Tests.EditMode
             world.AddOrMoveDanger(1, new WorldPosition(29, 27), 16, 0.95);
             Assert.That(world.CommunicateHelp(HelpKind.RequestFood, 2), Is.True);
             world.Step();
+            world.Step();
             Assert.That(world.GetSnapshot().Agents.Single(a => a.Id == 2).CurrentAction, Is.EqualTo(AgentActionType.Flee));
             Assert.That(world.Player.Inventory.Food, Is.EqualTo(1));
             Assert.That(world.GetRelationship(2, 1), Is.Null);
@@ -161,6 +334,8 @@ namespace Game.Simulation.Tests.EditMode
             Register(world, 3, 30, 27, 0.28, 0.12, 0, 0);
             world.SetFoodSources();
             Assert.That(world.CommunicateHelp(HelpKind.OfferFood, 2), Is.True);
+            world.Step();
+            Assert.That(world.Player.Inventory.Food, Is.EqualTo(1));
             world.Step();
             Assert.That(world.Player.Inventory.Food, Is.Zero);
             Assert.That(world.GetSnapshot().Agents.Single(a => a.Id == 2).Inventory.Food, Is.EqualTo(1));
@@ -199,9 +374,47 @@ namespace Game.Simulation.Tests.EditMode
             Assert.That(world.GetRelationship(2, 3).RecentEvidence, Has.Count.EqualTo(6));
             var failure = world.PublishOffer(2, ResourceKind.Food, 7, ResourceKind.Fuel, 1);
             world.TryCommitOffer(3, failure);
+            world = SimulationWorld.RestoreSave(world.CaptureSave());
             world.TryCommitOffer(3, failure);
             Assert.That(world.GetRelationship(2, 3).Misses, Is.EqualTo(1));
             Assert.That(world.GetRelationship(2, 3).RecentEvidence.Count(e => e.Outcome == SocialExperience.Unfulfilled), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void VersionThreeImportsQueuedReplyAndLiveRefusalWithoutInventingEvidence()
+        {
+            // Gzip of a slot emitted by the audited 5704c6b codec, with a live trade failure
+            // and a queued reply to an NPC request. The old bytes stay available for replay.
+            const string fixture = "H4sIAAAAAAACCgsJMrNgZmBgOMXKwHBs2pI7t79EB0ocfnd1ltTilSI793X7LFymz/IldZLDjQgPLQZUwAjFIMCMxGZgsHGA0NYOZ8+AwB37WTNB4KY9RPwDThqmDqYPYZuZAwM9AMxTXHARdEeSBgRAOolRyARn2cJDDxIaJ+13yLW+DtyxDy2UXuIIvZ1Q/gP6hx4MYAs9RiSPwkKZCSXZMDDIkRt6zHCW3fAMPZqmPWyZAJ3NhJTLUaKOGY9mciwkR56wBYxoJjEyovkN3QoJJA0geV0ktUxkepuRiHBmhmImGpoPAMbwpqn2BQAA";
+            using var zip = new GZipStream(new MemoryStream(Convert.FromBase64String(fixture)),
+                CompressionMode.Decompress);
+            using var bytes = new MemoryStream();
+            zip.CopyTo(bytes);
+            byte[] original = bytes.ToArray();
+            Assert.That(original[4], Is.EqualTo(3));
+            var world = SimulationWorld.RestoreSave(original);
+            var restored = SimulationWorld.RestoreSave(world.CaptureSave());
+            Assert.That(restored.CaptureSave()[4], Is.EqualTo(4));
+            var failed = world.GetSnapshot().Agents.Single(a => a.Id == 2).ActiveOffer;
+            foreach (var run in new[] { world, restored })
+            {
+                Assert.That(run.TryCommitOffer(3, failed), Is.EqualTo(TradeOutcomeReason.RefusedInsufficientStock));
+                Assert.That(run.GetRelationship(2, 3).RecentEvidence, Has.Count.EqualTo(1));
+                Assert.That(run.Player.Inventory.Food, Is.EqualTo(1));
+                run.Step();
+                Assert.That(run.Player.Inventory.Food, Is.Zero);
+                Assert.That(run.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+            }
+            Assert.That(world.CaptureSave(), Is.EqualTo(restored.CaptureSave()));
+            Assert.That(bytes.ToArray(), Is.EqualTo(original));
+        }
+
+        private static void SeedIncomingRequest(SimulationWorld world, int sender)
+        {
+            // Fix the initial pending offer so resolution tests do not depend on stochastic
+            // exploration or on when the NPC independently decides to ask.
+            typeof(SimulationWorld).GetMethod("Communicate", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(world, new object[] { sender, world.HumanPlayerId, HelpKind.RequestFood, world.Tick });
         }
 
         [Test]
@@ -217,7 +430,7 @@ namespace Game.Simulation.Tests.EditMode
             Assert.That(migrated.DirectedRelationshipCount, Is.Zero);
             Assert.That(migrated.GetSnapshot().Agents, Is.EqualTo(original.GetSnapshot().Agents));
             byte[] social = migrated.CaptureSave();
-            Assert.That(social[4], Is.EqualTo(3));
+            Assert.That(social[4], Is.EqualTo(4));
             Assert.That(SimulationWorld.RestoreSave(social).CaptureSave(), Is.EqualTo(social));
             social[4] = 2;
             Assert.Throws<InvalidDataException>(() => SimulationWorld.RestoreSave(social));

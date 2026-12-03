@@ -75,8 +75,76 @@ namespace Game.Simulation.Tests.EditMode
             Assert.That(world.Player.Needs.Hunger, Is.LessThan(before.Hunger));
             world.QueuePlayerCommand(PlayerCommand.Rest, 9);
             Advance(world, 10);
-            Assert.That(world.Player.Inventory.Fuel, Is.Zero);
+            Assert.That(world.Player.Inventory.Fuel, Is.EqualTo(1));
             Assert.That(world.Player.Needs.Fatigue, Is.LessThan(before.Fatigue));
+            Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+        }
+
+        [Test]
+        public void RestRecoversAtNpcRateAndMovementOrLostSiteInterruptsIt()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            var position = world.Player.Position;
+            world.SetFoodSources();
+            world.SetFuelSources();
+            world.SetRestLocations(new RestLocationState(9, position, 4));
+            world.RegisterAgent(2, position, world.Player.Needs, new AgentWeights(0.1, 2.0, 1, 0.1, 0.5),
+                22, AgentInventory.Empty(), AgentSkills.Default);
+            world.QueuePlayerCommand(PlayerCommand.Rest, 9);
+            double start = world.Player.Needs.Fatigue;
+            for (int tick = 1; tick <= 3; ++tick)
+            {
+                world.Step();
+                var npc = world.GetSnapshot().Agents.Single(a => a.Id == 2);
+                Assert.That(npc.CurrentAction, Is.EqualTo(AgentActionType.Rest));
+                Assert.That(world.Player.CurrentAction, Is.EqualTo(AgentActionType.Rest));
+                Assert.That(world.Player.Needs.Fatigue, Is.EqualTo(npc.Needs.Fatigue));
+                Assert.That(world.Player.Needs.Fatigue,
+                    Is.EqualTo(start - tick * SimulationWorld.FatigueRecoveryPerTick).Within(1e-12));
+                Assert.That(world.GetLedgerSnapshot().FuelConsumed, Is.Zero);
+            }
+            double recovered = world.Player.Needs.Fatigue;
+            world.SetPlayerMovement(new WorldPosition(0.1, 0));
+            world.Step();
+            Assert.That(world.PlayerActionTicksRemaining, Is.Zero);
+            Assert.That(world.Player.Needs.Fatigue, Is.GreaterThan(recovered));
+
+            world.SetPlayerMovement(default);
+            world.QueuePlayerCommand(PlayerCommand.Rest, 9);
+            world.Step();
+            var saved = SimulationWorld.RestoreSave(world.CaptureSave());
+            world.SetRestLocations(new RestLocationState(9, new WorldPosition(80, 80), 4));
+            saved.SetRestLocations(new RestLocationState(9, new WorldPosition(80, 80), 4));
+            recovered = world.Player.Needs.Fatigue;
+            world.Step();
+            saved.Step();
+            Assert.That(world.PlayerActionTicksRemaining, Is.Zero);
+            Assert.That(world.Player.Needs.Fatigue, Is.GreaterThan(recovered));
+            Assert.That(world.CaptureSave(), Is.EqualTo(saved.CaptureSave()));
+            Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
+        }
+
+        [Test]
+        public void RestSpendsAtMostOneFuelOnCompletionAndOnlyAboveTheSharedThreshold()
+        {
+            var world = SimulationWorld.CreateSocial(npcCount: 0);
+            var position = world.Player.Position;
+            world.SetRestLocations(new RestLocationState(9, position, 4));
+            world.SetFuelSources(new FuelSourceState(9, position, 2, 2));
+            world.QueuePlayerCommand(PlayerCommand.GatherFuel, 9);
+            Advance(world, 10);
+            int fuel = world.Player.Inventory.Fuel;
+            Assert.That(fuel, Is.GreaterThan(1));
+            Advance(world, 280);
+
+            world.QueuePlayerCommand(PlayerCommand.Rest, 9);
+            Advance(world, 9);
+            Assert.That(world.Player.Inventory.Fuel, Is.EqualTo(fuel));
+            Assert.That(world.Player.Needs.Fatigue - SimulationWorld.FatigueRecoveryPerTick, Is.GreaterThan(0.35));
+            world.Step();
+            Assert.That(world.Player.Inventory.Fuel, Is.EqualTo(fuel - 1));
+            Assert.That(world.GetLedgerSnapshot().FuelConsumed, Is.EqualTo(1));
+            Assert.That(world.PlayerActionTicksRemaining, Is.Zero);
             Assert.That(world.GetSnapshot().VerifyConservation(out _, out _), Is.True);
         }
 

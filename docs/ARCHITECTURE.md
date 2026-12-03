@@ -50,6 +50,12 @@ R8Host advances SimulationRuntime independently of the traveler and presentation
 
 ## R9 social cognition and locomotion
 
-R9 opts into sparse directed relationship records and local help offers. Personal interaction evidence is bounded to six entries per relationship. Summary scores saturate and do not decay with time. Pending offers, cooldowns, and deduplication state persist in the version 3 R9 slot. R8 version 1 saves import with neutral relationships and the original file stays intact. The research view exposes directed state while the traveler is absent.
+R9 opts into sparse directed relationship records and local help offers. Personal interaction evidence is bounded to six entries per relationship. Summary scores saturate and do not decay with time. R9 v4 persists pending offers, cooldowns, the queued player command, and deduplication for live trade refusals. Valid R8 v1 saves import with neutral relationships. Valid R9 v3 saves preserve existing relationship evidence and apply legacy refusal suppression only to offers already live on import. Missing historical v3 events cannot be reconstructed. A queued ordinary player command takes precedence if a legacy help reply was also queued. Loading leaves the source slot intact. The research view exposes directed state while the traveler is absent.
 
 The Core applies R9 walking pace to NPC intent, risk lookahead, and authoritative movement limits. Individual curiosity scales pace, and exploration, peer approach, and flight use distinct multipliers. The host stays at 10 ticks per simulated second at 1x. Unity retains its 0.6 scene-unit projection and interpolation. Earlier scenarios retain their movement rules.
+
+## A2 authoritative boundaries
+
+The Unity host, world presentation, and player input run at execution orders -70, -50, and -40 respectively. The player samples current camera and movement before routing interactions each frame. Core validates queued commands at the tick boundary. The first command in the slot wins unless replaced by Cancel. Barter resolves before help, and help resolves in sender ID order beginning on a tick after publication. Completed offers close on resolution. Repeatable trade refusal identity lives with the active offer.
+
+Current traveler scenarios select up to 12 observable peers by squared distance and stable ID. Private player trade terms are filtered before memory updates. Legacy no-player trace fixtures retain historical traversal. Recreated food sources register new renewal clocks. Replacing stock after an explicit intervention accounts for the actual change. Player rest applies the shared base recovery each valid tick and can consume one fuel on completion if fatigue after base recovery is at least 0.35.

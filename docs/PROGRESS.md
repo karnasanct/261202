@@ -236,3 +236,31 @@ The Director approved progression after the NPC movement correction. Existing Un
 In the controlled seed-42 comparison, matched tick-1 offers selected NPC 3 with neutral influence and NPC 4 with learned history. Across ticks 0–2, a learned NPC requested and received one food while the neutral control made no request. Tests also recorded voluntary refusal, danger interruption, conservation, preservation through traveler absence, exact continuation for 50 ticks after restore, and neutral import from R8 version 1 into the separate R9 slot.
 
 In matched 1,000-tick R9 runs at 1x, moving NPCs averaged 16.00 world units per simulated second before the correction. Afterward, ordinary movement averaged 2.32–2.47, peer approach 2.95, and flight 3.89. Player movement stayed 6.50. The authoritative speed change intentionally changed R9 timing and outcomes in this seed. Food harvested changed from 139 to 102, fuel from 44 to 68, and completed trades from 18 to 33. Both runs conserved resources. Legacy trace equivalence applies to the earlier no-player scenarios.
+
+## 2026-12-03 — A1 audit and A2 foundation acceptance
+
+The independent A1 audit reviewed baseline `5704c6bf58a2f7c20af253da130bfe7fbb789a44` and found the foundation ready with targeted fixes. A2 confirmed and addressed F01–F06 and the selected verification gaps in F10. The Director explicitly accepted A2 following automated verification and video Live QA. R0–R9 and A1–A2 are complete. V0 — Vertical Slice Design is current.
+
+| Finding | Disposition and evidence |
+| --- | --- |
+| F01 | Offer lifecycle and active trade refusal deduplication replace the resolution-ID watermark. Reverse-order trade and help, replay after save, and directed relationship evidence passed. |
+| F02 | Current camera and movement route input between ticks. Actual Update-path virtual devices exercised same-frame aim/refusal, expiry at execution, and release-plus-departure. |
+| F03 | Help commands use the persistent tick queue. Paused queueing, busy and moving actors, invalid, expired and duplicate inputs, and conservation passed. A2 addressed the related NPC action conflict from F08. |
+| F04 | Food source recreation restores renewal clocks. Tick-zero replacement preserves explicit stock history and inventory. Mixed resources, per-tick conservation, and save continuation passed. |
+| F05 | Current perception selects the nearest 12 by distance squared and stable ID. Private terms are filtered before memory updates. Dense queries, equal distances, range, and third-party visibility passed. |
+| F06 | Valid rest uses the shared base recovery every tick. One fuel may be used on completion at the post-recovery threshold of 0.35. Matched recovery, interruption, and accounting passed. |
+| F10 | Actual Update-path input and current R9 social and persistence regressions passed. The unchanged legacy trace covers R3/R4 no-player scenarios. |
+
+The connected Unity 6000.6.11f1 Editor verified successful compilation (`compilationFailed: false`), Console 0 errors and 0 warnings, 85/85 EditMode and 16/16 scoped R0–R9 PlayMode passes. Failed, skipped, and inconclusive counts were zero in both suites. Five project assemblies were acyclic and Core referenced only netstandard 2.1. R9_World was left open. The 3,852 legacy checkpoints matched SHA-256 `FA98FB6687245A711601C4187F15B3FD6F8B67245F900D1C4C18A5D9CBC43BA9`. Closeout reused this evidence.
+
+R9 writes v4. Valid v1 and v3 imports, invalid-slot rejection, backup recovery, exact continuation, and traveler absence were covered. V3 history missing under the old codec cannot be reconstructed. Legacy refusal suppression applies only to offers already live at import, and a queued ordinary command takes precedence over a simultaneous legacy help reply. OS restart and forced-termination recovery were untested.
+
+The focused dense perception probe clustered 101 agents. Median cost rose from 0.168 to 7.575 µs/query across five samples of 250,000 queries per build. This measures the query path and supplies no whole-world timing. F07 host suspension and catch-up policy remains deferred. The remaining F08 items cover urgent help from neutral peers, proactive gifts, and social interaction UX. F09 decomposition, large-map grid scaling, and long-run retention also remain deferred.
+
+The video evidence below comes from the Director-supplied review of the approximately 2m14s recording.
+
+- 01:58–02:04 showed the target change from NPC 02 to NPC 06 and a trade refusal. The exact physical input sequence was not established.
+- Help QA was partial. A food offer and expiry/out-of-range feedback were visible. Successful final transfer was not observed in the video and remains covered by automated tests.
+- 00:19–00:22 showed fatigue falling from 60% to 0% during rest. The video did not establish movement interruption during rest. Automated coverage passed.
+- Departure and return were observed. During the first absence the world advanced from tick 52 to 142, trades rose from 0 to 8, directed ties rose from 0 to 16, and the traveler's position, needs, and possessions stayed frozen.
+- Hunger/fatigue accumulation, overlapping NPC bodies and obstructed sight, and repeated offer expiry or range failures were observed as design inputs for V0.
