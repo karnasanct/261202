@@ -37,3 +37,9 @@ Normal departure requires a stopped traveler with no active or queued action. De
 ## R9 social research prototype
 
 Individual NPCs learn from personally experienced exchanges and assistance. Two participants may interpret the same outcome differently. Ordinary refusal does not reduce trust. Relationships influence partner choice and help decisions. Food assistance requires local range, voluntary consent, stock, and capacity. NPC needs and danger can interrupt cooperation. Normal gameplay exposes communicated terms and outcomes. Directed scores are visible in the absent-traveler research view.
+
+## V1.1 approved regional spatial design
+
+V1 presentation uses meters with X east, Z north, and Y up. The region covers X/Z 0–2,000. The main square is centered at (500, 700), with X482–518 and Z682–718. The main built envelope is X335–665, Z525–875 (330 × 350 m). The living envelope is X150–850, Z350–1050 (700 × 700 m). The neighbor is centered at (1750, 1000), with built bounds X1650–1850 and Z900–1100 (200 × 200 m). Main roads are 5 m wide.
+
+The north road climbs toward the dungeon entrance at (650, 1320), which the intervening terrain hides from village eye-level views. The east road connects the settlements. The west road crosses the south-flowing river. The first-person observer and its waypoint controls are research tools. The entrance is a closed graybox marker and the settlement envelopes reserve space for V1.2 design. See the [approved work order](https://app.notion.com/p/42be0a98b17f81ca8d14d175d4cb05f3).

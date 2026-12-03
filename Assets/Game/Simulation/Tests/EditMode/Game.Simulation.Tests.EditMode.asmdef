@@ -3,6 +3,7 @@
   "references": [
     "Game.Simulation.Core",
     "Game.Simulation.Unity",
+    "Game.Simulation.Editor",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],

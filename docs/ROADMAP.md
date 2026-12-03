@@ -15,7 +15,9 @@
 | R9 | Social Cognition & Relationships | Director approved progression after the NPC movement speed patch. |
 | A1 | Independent Architecture Audit of R0–R9 at `5704c6b` | Complete. F01–F06 and F10 selected for A2. |
 | A2 | Foundation Hardening and Director acceptance | Complete. See the verification ledger for residual findings and video evidence. |
-| V0 | Vertical Slice Design | Current. Design scope and Director decisions precede V1 implementation. |
+| V0 | Vertical Slice Design | Complete. Director approved the regional spatial design. |
+| V1.1 | Regional Terrain & Spatial Foundation | Complete. Director approved after automated verification and spatial/video Live QA. |
+| V1.2 | Settlement Architecture & Navigation | Current design phase. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 

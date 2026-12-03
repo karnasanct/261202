@@ -264,3 +264,24 @@ The video evidence below comes from the Director-supplied review of the approxim
 - 00:19–00:22 showed fatigue falling from 60% to 0% during rest. The video did not establish movement interruption during rest. Automated coverage passed.
 - Departure and return were observed. During the first absence the world advanced from tick 52 to 142, trades rose from 0 to 8, directed ties rose from 0 to 16, and the traveler's position, needs, and possessions stayed frozen.
 - Hunger/fatigue accumulation, overlapping NPC bodies and obstructed sight, and repeated offer expiry or range failures were observed as design inputs for V0.
+
+## 2026-12-03 — V1.1 regional terrain acceptance
+
+The Director approved V1.1 following automated verification and spatial/video Live QA. V1.2 — Settlement Architecture & Navigation is the current design phase.
+
+**Automated verification.** Unity `6000.6.11f1` reported `compilationFailed: false`, Console 0 errors and 0 warnings, all 88/88 EditMode tests passing, and 20/20 scoped R0–V1.1 PlayMode tests passing. Both suites reported zero failures, skips, or inconclusive results. Focused checks covered coordinate bounds, builder reproducibility, route grades, terrain collision, passage clearance, sightlines, and observer input and grounding. The assembly graph was acyclic, Core referenced only netstandard, and the R0–R9 scene files were preserved. The scene was left open in Edit Mode. Closeout reused the verification evidence. Built-in Terrain and Terrain Physics `1.0.0` were activated with the existing engine and other package pins retained.
+
+**Spatial survey.** The 2,000 × 2,000 m region uses a 1,025 × 1,025 heightmap. The square is 36 × 36 m, the main built envelope is 330 × 350 m, the main living envelope is 700 × 700 m, and the neighbor built envelope is 200 × 200 m. Main roads are 5 m wide.
+
+| Route | Horizontal | Ground-following 3D | P90 / maximum center grade | Maximum crossfall |
+| --- | ---: | ---: | ---: | ---: |
+| North exit to dungeon entrance | 473.241 m | 475.247 m | 15.0% / 15.7% | 1.3% |
+| Trade route between built-area exits | 1,228.223 m | 1,228.353 m | 2.2% / 2.5% | 0.7% |
+
+Terrain elevation ranged from 2.55 to 138.56 m. River surface elevation fell from 15.70 m north to 4.70 m south. The west crossing at (222.05, 700) has a 33 m deck and 5 m clear width. The deck is 2.55 m above water at its center. The maximum measured surface change over a 0.25 m interval on the approaches and seams was 0.03 m.
+
+The north exit ground elevation was 23.22 m and the entrance was 57.70 m, a difference of 34.49 m before rounding. At 1.65 m eye height, terrain collider rays showed all entrance targets occluded at the square, north exit, 105 m, and 95 m. At 85 m the lintel and opening center were clear while the threshold remained hidden. All three targets were clear at 75 m, 60 m, and 28 m. Unity captures show the ridge from the square and the entrance from the final approach.
+
+**Director video QA.** Approval followed the Director's spatial/video review. That approval records acceptance of the regional graybox. Individual video observations are limited to the Director's reported review; the numerical results above come from the Unity survey and automated checks.
+
+**Unverified.** Normal walking across the full bridge, unrestricted off-road traversal, regional performance, and Unity 7 compatibility. Bridge surface and clearance checks are automated geometry evidence.
