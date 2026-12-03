@@ -205,7 +205,8 @@ namespace Game.Simulation.Core
             int maxPeers,
             bool useTickStartPositions,
             bool useLegacyPeerOrder = false,
-            int hiddenOfferProposer = 0)
+            int hiddenOfferProposer = 0,
+            Func<WorldEntityKind, int, bool> visible = null)
         {
             if (!useLegacyPeerOrder)
                 output.Clear();
@@ -243,6 +244,8 @@ namespace Game.Simulation.Core
                             continue;
 
                         ref readonly var peer = ref agents[idx];
+                        if (visible != null && !visible(WorldEntityKind.Peer, peer.Id))
+                            continue;
                         var offer = peer.Id == hiddenOfferProposer ? TradeOffer.None : peer.ActiveOffer;
                         var observation = new PeerObservation(peer.Id, position, offer);
                         if (useLegacyPeerOrder)
@@ -432,7 +435,8 @@ namespace Game.Simulation.Core
             AgentObservationBuffer buffer,
             bool useTickStartPositions,
             bool useLegacyPeerOrder = false,
-            int hiddenOfferProposer = 0)
+            int hiddenOfferProposer = 0,
+            Func<WorldEntityKind, int, bool> visible = null)
         {
             buffer.Clear();
             double radiusSq = perceptionRadius * perceptionRadius;
@@ -440,28 +444,32 @@ namespace Game.Simulation.Core
             for (int index = 0; index < foodSources.Length; index++)
             {
                 var food = foodSources[index];
-                if (DistanceSquared(agentPosition, food.Position) <= radiusSq)
+                if (DistanceSquared(agentPosition, food.Position) <= radiusSq &&
+                    (visible == null || visible(WorldEntityKind.Food, food.Id)))
                     buffer.VisibleFood.Add(food);
             }
 
             for (int index = 0; index < fuelSources.Length; index++)
             {
                 var fuel = fuelSources[index];
-                if (DistanceSquared(agentPosition, fuel.Position) <= radiusSq)
+                if (DistanceSquared(agentPosition, fuel.Position) <= radiusSq &&
+                    (visible == null || visible(WorldEntityKind.Fuel, fuel.Id)))
                     buffer.VisibleFuel.Add(fuel);
             }
 
             for (int index = 0; index < restLocations.Length; index++)
             {
                 var rest = restLocations[index];
-                if (DistanceSquared(agentPosition, rest.Position) <= radiusSq)
+                if (DistanceSquared(agentPosition, rest.Position) <= radiusSq &&
+                    (visible == null || visible(WorldEntityKind.Rest, rest.Id)))
                     buffer.VisibleRest.Add(rest);
             }
 
             for (int index = 0; index < dangerSources.Length; index++)
             {
                 var danger = dangerSources[index];
-                if (DistanceSquared(agentPosition, danger.Position) <= radiusSq)
+                if (DistanceSquared(agentPosition, danger.Position) <= radiusSq &&
+                    (visible == null || visible(WorldEntityKind.Danger, danger.Id)))
                     buffer.VisibleDanger.Add(danger);
             }
 
@@ -469,7 +477,7 @@ namespace Game.Simulation.Core
             {
                 spatialGrid.QueryPeers(selfIndex, agentPosition, perceptionRadius, allAgents,
                     buffer.VisiblePeers, AgentObservationBuffer.MaxObservedPeers, useTickStartPositions,
-                    useLegacyPeerOrder, hiddenOfferProposer);
+                    useLegacyPeerOrder, hiddenOfferProposer, visible);
             }
 
             // 1. Decay old beliefs before recording fresh observations.
@@ -481,7 +489,8 @@ namespace Game.Simulation.Core
             for (int index = memory.Count - 1; index >= 0; index--)
             {
                 var entry = memory.Entries[index];
-                if (DistanceSquared(agentPosition, entry.LastSeenPosition) > radiusSq)
+                if (DistanceSquared(agentPosition, entry.LastSeenPosition) > radiusSq ||
+                    (visible != null && !visible(entry.Kind, entry.EntityId)))
                     continue;
 
                 if (!IsEntityStillAtRememberedLocation(entry, buffer))

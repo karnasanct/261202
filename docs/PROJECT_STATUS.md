@@ -1,6 +1,16 @@
 # Project Status
 
-**Current phase: V1.2 — Settlement Architecture & Navigation (design).** The Director approved V1.1 — Regional Terrain & Spatial Foundation after automated verification and spatial/video Live QA. The Autonomous World Foundation (R0–R9 and A1–A2) remains accepted.
+**Current checkpoint: V1 settlement integration through R10 B2b-1.** V1.2 architecture and walkable settlement, V1.3 living simulation, and V1.4 resident presentation are implemented. V1 formal closeout and focused B2b-1 Director Live QA remain pending. The Autonomous World Foundation (R0–R9 and A1–A2) and V1.1 remain accepted.
+
+| Latest integrated evidence | Result |
+| --- | --- |
+| Unity Editor | `6000.6.11f1`, compilation succeeded, Console 0 errors and 0 warnings |
+| Project test suites | EditMode 118/118, PlayMode 24/24 |
+| Active verification scene | `Assets/Game/Simulation/Scenes/R10_CognitiveResearch.unity` in Edit Mode |
+| Short R10 sample | 50 residents, 40 ticks in 4.006 s, peak backlog 0 |
+| R10 disposition | B2a accepted with minor usability backlog. B2b-1 integrated automation passed. B2b-2 and B2c remain pending. |
+
+The V1 implementation, measured limitations, and asset restoration steps are in the [living settlement notes](plans/V1_Living_Settlement_Implementation.md) and [checkpoint dependency manifest](plans/Interim_Checkpoint_Dependencies.md). The [B2b-1 report](plans/R10_Batch_B2b1_Handoff.md) records the matched seed-42 gains and the seed-73 congestion regression.
 
 | Item | Accepted V1.1 evidence |
 | --- | --- |

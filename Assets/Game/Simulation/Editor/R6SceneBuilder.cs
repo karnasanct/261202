@@ -182,7 +182,7 @@ namespace Game.Simulation.Editor
             AssetDatabase.SaveAssets();
         }
 
-        private static TMP_Text Panel(RectTransform canvas, TMP_FontAsset font, string name, Vector2 anchor,
+        internal static TMP_Text Panel(RectTransform canvas, TMP_FontAsset font, string name, Vector2 anchor,
             Vector2 offset, Vector2 size, float fontSize)
         {
             var panel = Rect(canvas, name + " Panel", anchor, anchor, offset, size);
@@ -195,7 +195,7 @@ namespace Game.Simulation.Editor
             return Label(title, font, fontSize, TextAlignmentOptions.TopLeft, Ink);
         }
 
-        private static TMP_Text Label(RectTransform rect, TMP_FontAsset font, float size,
+        internal static TMP_Text Label(RectTransform rect, TMP_FontAsset font, float size,
             TextAlignmentOptions alignment, Color color)
         {
             var label = rect.gameObject.AddComponent<TextMeshProUGUI>();
@@ -208,7 +208,7 @@ namespace Game.Simulation.Editor
             return label;
         }
 
-        private static RectTransform Rect(Transform parent, string name, Vector2 anchor, Vector2 pivot,
+        internal static RectTransform Rect(Transform parent, string name, Vector2 anchor, Vector2 pivot,
             Vector2 offset, Vector2 size)
         {
             var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();

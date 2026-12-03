@@ -285,3 +285,12 @@ The north exit ground elevation was 23.22 m and the entrance was 57.70 m, a diff
 **Director video QA.** Approval followed the Director's spatial/video review. That approval records acceptance of the regional graybox. Individual video observations are limited to the Director's reported review; the numerical results above come from the Unity survey and automated checks.
 
 **Unverified.** Normal walking across the full bridge, unrestricted off-road traversal, regional performance, and Unity 7 compatibility. Bridge surface and clearance checks are automated geometry evidence.
+
+## Interim checkpoint — V1 and R10 through B2b-1
+
+- V1: living settlement, 50 residents, and VRoid character presentation are implemented. Formal V1 acceptance remains open. Physical stairs and upstairs traveler save/restore remain Director QA.
+- R10 A: shared deterministic cognition for all residents. B1: optional local Qwen proposals can bias existing candidate scores; Core retains decision authority. Natural behavioral benefit is not established. B2a: Korean Cognitive Observatory accepted by the Director; F8 export feedback remains open.
+- B2b-1: pursuit and navigation recovery are implemented. Seed 42 improved; in seed 73, blocked/waiting ticks rose from 1,477 to 1,520 and the longest stall rose from 19 to 67 ticks. Focused Director Live QA remains pending.
+- Existing final artifacts checked: EditMode 118/118, PlayMode 24/24, compilation succeeded, Console 0 errors and 0 warnings. The handoff records 3,852 matching legacy checkpoints. These are project test results, not a claim that the unrelated UniVRM fixture suite passed.
+- Adaptive and Assisted research saves write v7 and read v6. Research Baseline stays on v6; ordinary V1 settlement remains on v5.
+- Next: focused B2b-1 Director Live QA; then B2b-2 evidence-linked beliefs, deeper reasoning, reflection and conditional planning; B2c controlled A/B/C comparisons. Track F8 export usability and local congestion separately. V2 production, economy, trade and learning remain pending. Neither V1 nor R10 is formally complete.

@@ -5,8 +5,12 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <CorePath Condition="'$(CorePath)' == ''">../../Assets/Game/Simulation/Core</CorePath>
   </PropertyGroup>
+  <PropertyGroup Condition="Exists('$(CorePath)/CognitiveResearch.cs')">
+    <DefineConstants>$(DefineConstants);R10_EXPERIMENTS</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
-    <Compile Include="$(CorePath)/*.cs" />
+    <Compile Include="R10Experiments.cs" Condition="Exists('$(CorePath)/CognitiveResearch.cs')" />
+    <Compile Include="$(CorePath)/**/*.cs" />
   </ItemGroup>
 </Project>

@@ -12,6 +12,9 @@ namespace Game.Simulation.Core
         private const int SaveVersion = 1;
         private const int LegacySocialSaveVersion = 3;
         private const int SocialSaveVersion = 4;
+        private const int SettlementSaveVersion = 5;
+        private const int CognitiveResearchSaveVersion = 6;
+        private const int StableCognitionSaveVersion = 7;
         private const int MaxSaveBytes = 16 * 1024 * 1024;
         private const int MaxEntries = 10_000;
 
@@ -21,7 +24,10 @@ namespace Game.Simulation.Core
         {
             if (HumanPlayerId == 0)
                 throw new InvalidOperationException("This slot supports the built-in playable scenario.");
-            int version = SocialEnabled ? SocialSaveVersion : SaveVersion;
+            int version = IsSettlement
+                ? ResearchMode == CognitiveResearchMode.Off ? SettlementSaveVersion :
+                    ResearchMode == CognitiveResearchMode.Baseline ? CognitiveResearchSaveVersion : StableCognitionSaveVersion
+                : SocialEnabled ? SocialSaveVersion : SaveVersion;
             byte[] payload = CapturePayload(version);
             Require(payload.Length <= MaxSaveBytes, "Save exceeds the supported size.");
             using var sha = SHA256.Create();
@@ -35,7 +41,12 @@ namespace Game.Simulation.Core
             return output.ToArray();
         }
 
-        public static SimulationWorld RestoreSave(byte[] bytes)
+        public static SimulationWorld RestoreSave(byte[] bytes) => RestoreSave(bytes, null);
+
+        public static SimulationWorld RestoreSave(byte[] bytes, SettlementScenario scenario) =>
+            RestoreSave(bytes, scenario, CognitiveResearchMode.Off);
+
+        public static SimulationWorld RestoreSave(byte[] bytes, SettlementScenario scenario, CognitiveResearchMode research)
         {
             if (bytes == null || bytes.Length > MaxSaveBytes + 44)
                 throw new InvalidDataException("Save exceeds the supported size.");
@@ -45,8 +56,13 @@ namespace Game.Simulation.Core
                 using var reader = new BinaryReader(input);
                 Require(reader.ReadInt32() == SaveMagic, "Unknown save format.");
                 int version = reader.ReadInt32();
-                Require(version == SaveVersion || version == LegacySocialSaveVersion || version == SocialSaveVersion,
-                    "Unsupported save version.");
+                Require(version == SaveVersion || version == LegacySocialSaveVersion || version == SocialSaveVersion ||
+                    version == SettlementSaveVersion || version == CognitiveResearchSaveVersion ||
+                    version == StableCognitionSaveVersion, "Unsupported save version.");
+                Require((version >= SettlementSaveVersion) == (scenario != null), "Save belongs to a different scenario.");
+                Require((version >= CognitiveResearchSaveVersion) == (research != CognitiveResearchMode.Off) &&
+                    (version != StableCognitionSaveVersion || research != CognitiveResearchMode.Baseline),
+                    "Save belongs to a different research configuration.");
                 int size = reader.ReadInt32();
                 Require(size >= 0 && size <= MaxSaveBytes && input.Length == 44L + size, "Truncated or invalid save length.");
                 byte[] checksum = reader.ReadBytes(32);
@@ -54,7 +70,7 @@ namespace Game.Simulation.Core
                 using var sha = SHA256.Create();
                 Require(checksum.SequenceEqual(sha.ComputeHash(payload)), "Save checksum mismatch.");
                 using var decoded = new BinaryReader(new MemoryStream(payload, false));
-                var world = ReadPayload(decoded, version);
+                var world = ReadPayload(decoded, version, scenario, research);
                 Require(payload.SequenceEqual(world.CapturePayload(version)), "Invalid or noncanonical save state.");
                 if (version == LegacySocialSaveVersion)
                     world.UpgradeLegacySocialState();
@@ -71,6 +87,8 @@ namespace Game.Simulation.Core
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
+            if (version >= SettlementSaveVersion)
+                writer.Write(settlementScenario.Identity);
             writer.Write(Seed);
             writer.Write(PopulationAtReset);
             writer.Write(Tick);
@@ -134,16 +152,24 @@ namespace Game.Simulation.Core
             writer.Write(intendedPeer);
             if (SocialEnabled)
                 WriteSocial(writer, version == LegacySocialSaveVersion);
+            if (version >= SettlementSaveVersion)
+                WriteSettlement(writer);
+            if (version >= CognitiveResearchSaveVersion)
+                WriteCognitiveResearch(writer, version == StableCognitionSaveVersion);
             return stream.ToArray();
         }
 
-        private static SimulationWorld ReadPayload(BinaryReader reader, int version)
+        private static SimulationWorld ReadPayload(BinaryReader reader, int version, SettlementScenario scenario,
+            CognitiveResearchMode research)
         {
+            if (scenario != null)
+                Require(reader.ReadBytes(32).SequenceEqual(scenario.Identity), "Settlement geometry version does not match save.");
             int seed = reader.ReadInt32();
             int startingPopulation = ReadCount(reader, MaxEntries - 1);
             long tick = reader.ReadInt64();
             Require(tick >= 0 && tick < long.MaxValue - DefaultOfferLifetimeTicks, "Invalid world tick.");
-            var world = CreatePlayable(seed, startingPopulation);
+            Require(scenario == null || startingPopulation == 0, "Invalid settlement population baseline.");
+            var world = scenario == null ? CreatePlayable(seed, startingPopulation) : CreateSettlement(scenario, seed);
             world.clock.Restore(tick);
             Require(reader.ReadInt32() == world.HumanPlayerId, "Invalid traveler identity.");
             world.nextOfferId = ReadNonNegativeLong(reader);
@@ -240,10 +266,11 @@ namespace Game.Simulation.Core
             Require(ids.Contains(world.HumanPlayerId) && ids.Count >= startingPopulation + 1 &&
                 Enumerable.Range(1, startingPopulation).All(ids.Contains), "Missing starting identities.");
             bool activeAction = world.playerAction.Kind >= PlayerCommand.GatherFood && world.playerAction.Kind <= PlayerCommand.Rest;
-            Require(activeAction ? world.actionEnd > tick && world.actionEnd - tick < ActionTicks
+            Require(activeAction ? (world.PlayerSettlementResting ? world.actionEnd == 0 :
+                    world.actionEnd > tick && world.actionEnd - tick < ActionTicks)
                 : world.playerAction.Kind == PlayerCommand.None && world.actionEnd == 0, "Invalid pending player action.");
             Require(world.playerInput.Kind != PlayerCommand.Move &&
-                (version == SocialSaveVersion || !IsHelpCommand(world.playerInput.Kind)) &&
+                (version >= SocialSaveVersion || !IsHelpCommand(world.playerInput.Kind)) &&
                 (world.IsTravelerPresent || (world.playerInput.Kind == PlayerCommand.None &&
                     !activeAction && world.intendedPeer == 0 && world.playerMovement.Equals(default(WorldPosition)))),
                 "An absent traveler cannot issue commands.");
@@ -252,6 +279,10 @@ namespace Game.Simulation.Core
             Require(world.GetSnapshot().VerifyConservation(out _, out _), "Resource ledger does not balance.");
             if (version != SaveVersion)
                 world.ReadSocial(reader, ids, version == LegacySocialSaveVersion);
+            if (scenario != null)
+                world.ReadSettlement(reader, ids);
+            if (version >= CognitiveResearchSaveVersion)
+                world.ReadCognitiveResearch(reader, ids, research, version == StableCognitionSaveVersion);
             return world;
         }
 

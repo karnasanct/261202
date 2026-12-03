@@ -32,6 +32,7 @@ namespace Game.Simulation.Core
                 AgentActionType.Idle, player.PerceptionRadius, AgentDecisionSummary.Empty, player.MemoryCount,
                 player.Inventory, player.Skills, TradeOffer.None, player.LastTradeReason, player.TradeCooldownTicks);
             absentMemory = memories[index];
+            settlement?.SetAbsent(HumanPlayerId);
             formerTravelerIndex = index;
             agents = RemoveAt(agents, index);
             memories = RemoveAt(memories, index);
@@ -57,7 +58,8 @@ namespace Game.Simulation.Core
             }
 
             var traveler = absentTraveler.Value;
-            if (!IsWorldPosition(traveler.Position) || FindAgentIndex(traveler.Id) >= 0)
+            if (!IsWorldPosition(traveler.Position) || FindAgentIndex(traveler.Id) >= 0 ||
+                (settlement != null && !settlement.CanReturn(HumanPlayerId)))
             {
                 feedback = "The original return location or identity is invalid.";
                 return false;
@@ -70,6 +72,7 @@ namespace Game.Simulation.Core
             exploreTargets = InsertAt(exploreTargets, index, default);
             lastRefusedOfferId = InsertAt(lastRefusedOfferId, index, 0L);
             absentTraveler = null;
+            settlement?.SetAbsent(0);
             absentMemory = null;
             formerTravelerIndex = 0;
             playerFeedback = feedback = "Traveler returned.";

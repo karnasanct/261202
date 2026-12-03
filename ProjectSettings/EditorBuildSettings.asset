@@ -26,4 +26,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Game/Simulation/Scenes/V1_1_Region.unity
     guid: 2cb800467603d5246ac976df039ec67a
+  - enabled: 1
+    path: Assets/Game/Simulation/Scenes/V1_LivingSettlement.unity
+    guid: ea9e877e976167349addb15e817220ce
   m_configObjects: {}

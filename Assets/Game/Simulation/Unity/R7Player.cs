@@ -14,6 +14,12 @@ namespace Game.Simulation.Unity
         [SerializeField] private TMP_Text status;
         [SerializeField] private TMP_Text context;
         [SerializeField] private R8Host host;
+        [SerializeField] private GameObject travelerControls;
+        [SerializeField] private CognitiveResearchInspector cognitiveInspector;
+        [SerializeField, Range(0.1f, SimulationWorld.SettlementPlayerSpeedLimit)]
+        private float settlementWalkMetresPerSecond = 2.5f;
+        [SerializeField, Range(0.1f, SimulationWorld.SettlementPlayerSpeedLimit)]
+        private float settlementRunMetresPerSecond = 4.5f;
         private SimulationWorld world;
         private R6World view;
         private bool inventoryOpen;
@@ -30,6 +36,11 @@ namespace Game.Simulation.Unity
         private int ownerIndex;
         private int peerIndex = 1;
         private HelpOffer shownHelp;
+        private bool showLocalNpcResearch;
+        private int experiencedNpc;
+        private Vector3 travelerCameraOffset;
+        private Quaternion experienceFacing;
+        public int ExperiencedNpc => experiencedNpc;
 
         public AgentState State => world.Player;
         public bool InventoryOpen => inventoryOpen;
@@ -43,11 +54,14 @@ namespace Game.Simulation.Unity
         }
 
         public void BindLifecycle(R8Host persistentHost) => host = persistentHost;
+        public void BindTravelerControls(GameObject controls) => travelerControls = controls;
 
         internal void Initialize(R6World presenter, SimulationWorld simulation)
         {
+            EndNpcExperience();
             view = presenter;
             world = simulation;
+            travelerCameraOffset = viewCamera.transform.localPosition;
         }
 
         internal void Present(bool snap, WorldSnapshot snapshot)
@@ -62,7 +76,7 @@ namespace Game.Simulation.Unity
                     inventoryOpen = false;
                     SetCursor(false);
                 }
-                destination = new Vector3(30, 45, 6);
+                destination = world.IsSettlement ? new Vector3(500, 96, 650) : new Vector3(30, 45, 6);
                 from = transform.position = destination;
                 transform.rotation = Quaternion.identity;
                 viewCamera.transform.localRotation = Quaternion.Euler(57, 0, 0);
@@ -77,6 +91,8 @@ namespace Game.Simulation.Unity
                     (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback);
                 if (host.Social)
                     ShowSocialResearch(snapshot);
+                if (world.IsSettlement)
+                    status.text += "\nF3 NPC Experience";
                 return;
             }
             if (observing)
@@ -86,19 +102,23 @@ namespace Game.Simulation.Unity
                 viewCamera.transform.localRotation = Quaternion.Euler(pitch, 0, 0);
                 snap = true;
             }
-            destination = R6World.ToGround(state.Position, R6World.SceneScale);
+            destination = world.IsSettlement ? R6World.ToScene(world.GetSettlementPose(state.Id))
+                : R6World.ToGround(state.Position, R6World.SceneScale);
             if (snap)
                 transform.position = destination;
             from = transform.position;
             blendStart = Time.unscaledTime;
             status.text = $"PLAYER {state.Id:00}   TICK {world.Tick}   1x\n" +
                 $"Hunger {state.Needs.Hunger:P0}    Fatigue {state.Needs.Fatigue:P0}\n" +
-                (world.PlayerActionTicksRemaining > 0
+                (world.PlayerSettlementResting ? "Resting   X or move to stop"
+                    : world.PlayerActionTicksRemaining > 0
                     ? $"Working... {world.PlayerActionTicksRemaining / (float)world.TicksPerSecond:F1}s remaining"
                     : world.PlayerFeedback) +
                 (host != null ? "\n" + (string.IsNullOrEmpty(lifecycleFeedback) ? host.Feedback : lifecycleFeedback) : "");
             if (host != null && host.Social && world.SocialFeedback.Length > 0)
                 status.text += "\n" + world.SocialFeedback;
+            if (world.IsSettlement)
+                status.text += "\nF3 NPC Experience";
         }
 
         private void Update()
@@ -109,6 +129,25 @@ namespace Game.Simulation.Unity
                 (Time.unscaledTime - blendStart) * world.TicksPerSecond);
             var keyboard = Keyboard.current;
             var mouse = Mouse.current;
+            if (world.IsSettlement && keyboard != null && keyboard.f3Key.wasPressedThisFrame)
+            {
+                if (experiencedNpc != 0)
+                    EndNpcExperience();
+                else
+                    BeginNpcExperience(target.Kind == WorldEntityKind.Peer ? target.Id : 0);
+                return;
+            }
+            if (experiencedNpc != 0)
+            {
+                if (keyboard != null && keyboard.pageUpKey.wasPressedThisFrame)
+                    SelectNpc(1);
+                else if (keyboard != null && keyboard.pageDownKey.wasPressedThisFrame)
+                    SelectNpc(-1);
+                if (cognitiveInspector != null)
+                    cognitiveInspector.ReadInput(keyboard, mouse, host);
+                PresentNpcExperience();
+                return;
+            }
             if (keyboard == null)
             {
                 world.SetPlayerMovement(default);
@@ -130,7 +169,7 @@ namespace Game.Simulation.Unity
                     lifecycleFeedback = "";
                     return;
                 }
-                else if (host.Social && keyboard.f10Key.wasPressedThisFrame)
+                else if (host.Social && !host.Settlement && keyboard.f10Key.wasPressedThisFrame)
                 {
                     host.ImportR8();
                     lifecycleFeedback = "";
@@ -155,6 +194,8 @@ namespace Game.Simulation.Unity
                 SetCursor(Cursor.lockState != CursorLockMode.Locked);
             if (keyboard.iKey.wasPressedThisFrame)
                 ToggleInventory();
+            if (world.IsSettlement && keyboard.f2Key.wasPressedThisFrame)
+                showLocalNpcResearch = !showLocalNpcResearch;
 
             bool locked = Cursor.lockState == CursorLockMode.Locked;
             Vector3 motion = Vector3.zero;
@@ -172,7 +213,12 @@ namespace Game.Simulation.Unity
                     Axis(keyboard.wKey.isPressed, keyboard.sKey.isPressed));
                 motion = transform.TransformDirection(local.normalized);
             }
-            world.SetPlayerMovement(new WorldPosition(motion.x * 0.65, motion.z * 0.65));
+            bool running = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
+            double step = world.IsSettlement
+                ? Mathf.Clamp(running ? settlementRunMetresPerSecond : settlementWalkMetresPerSecond,
+                    0.1f, SimulationWorld.SettlementPlayerSpeedLimit) / world.TicksPerSecond
+                : 0.65;
+            world.SetPlayerMovement(new WorldPosition(motion.x * step, motion.z * step));
             if (host != null && keyboard.lKey.wasPressedThisFrame)
             {
                 world.TryDepart(out lifecycleFeedback);
@@ -226,6 +272,76 @@ namespace Game.Simulation.Unity
             }
         }
 
+        private void BeginNpcExperience(int id)
+        {
+            world.SetPlayerMovement(default);
+            inventoryOpen = false;
+            SetCursor(false);
+            experiencedNpc = id;
+            if (experiencedNpc == 0)
+                SelectNpc(1);
+            if (travelerControls != null)
+                travelerControls.SetActive(experiencedNpc == 0);
+            experienceFacing = Quaternion.identity;
+            PresentNpcExperience();
+        }
+
+        private void SelectNpc(int direction)
+        {
+            int count = SettlementScenario.ResidentCount;
+            int next = experiencedNpc;
+            for (int i = 0; i < count; ++i)
+            {
+                next = (next - 1 + direction + count) % count + 1;
+                if (view.TryGetAgentVisual(next, out _))
+                {
+                    experiencedNpc = next;
+                    return;
+                }
+            }
+            EndNpcExperience();
+        }
+
+        private void PresentNpcExperience()
+        {
+            if (!view.TryGetNpcEye(experiencedNpc, out var eye, out var facing) ||
+                !view.TryGetPresentedNpc(experiencedNpc, out var npc, out _))
+            {
+                EndNpcExperience();
+                return;
+            }
+            experienceFacing = Quaternion.RotateTowards(experienceFacing, facing, 540f * Time.unscaledDeltaTime);
+            viewCamera.transform.SetPositionAndRotation(eye, experienceFacing);
+            status.text = $"NPC EXPERIENCE  {npc.Id:00}   TICK {world.Tick}\nRead-only    F3 Return    Page Up / Down Resident";
+            if (cognitiveInspector != null && world.ResearchMode != CognitiveResearchMode.Off)
+            {
+                context.text = "";
+                status.text = $"NPC {npc.Id:00}   t{world.Tick}\nF3 Return   Page Up / Down Resident";
+                cognitiveInspector.Present(world, npc, host);
+                return;
+            }
+            var observed = world.GetAgentMemory(npc.Id).Where(entry => entry.LastObservedTick == world.Tick)
+                .Select(entry => $"{entry.Kind} {entry.EntityId}");
+            context.text = $"{npc.CurrentAction}   Hunger {npc.Needs.Hunger:P0}   Fatigue {npc.Needs.Fatigue:P0}\n" +
+                "Recorded this tick (Core): " + string.Join(", ", observed) +
+                "\nCamera view uses realized facing.";
+        }
+
+        private void EndNpcExperience()
+        {
+            if (experiencedNpc == 0)
+                return;
+            experiencedNpc = 0;
+            if (cognitiveInspector != null)
+                cognitiveInspector.Hide();
+            if (travelerControls != null)
+                travelerControls.SetActive(true);
+            view.ClearNpcEye();
+            viewCamera.transform.localPosition = travelerCameraOffset;
+            viewCamera.transform.localRotation = Quaternion.Euler(observing ? 57f : pitch, 0, 0);
+            SetCursor(false);
+        }
+
         public void ToggleInventory()
         {
             if (!world.IsTravelerPresent)
@@ -244,7 +360,8 @@ namespace Game.Simulation.Unity
                 context.text = $"YOUR PACK   {inventory.Total}/{inventory.Capacity}\n" +
                     $"{(foodSelected ? ">" : " ")} 1  Food ×{inventory.Food}\n" +
                     $"{(!foodSelected ? ">" : " ")} 2  Fuel ×{inventory.Fuel}\n" +
-                    (foodSelected ? "F  Eat selected food" : "Fuel is used when resting if sufficiently tired.") +
+                    (foodSelected ? "F  Eat selected food" : world.IsSettlement ? "Fuel can be traded."
+                        : "Fuel is used when resting if sufficiently tired.") +
                     "\nI  Close pack";
                 return;
             }
@@ -270,16 +387,35 @@ namespace Game.Simulation.Unity
                         ? "\nNPC asks for 1 food   H / J"
                         : "\nNPC offers 1 food   H / J"
                     : "");
+            if (showLocalNpcResearch && target.Kind == WorldEntityKind.Peer &&
+                view.TryGetPresentedNpc(target.Id, out var npc, out bool moved))
+            {
+                var action = !moved && npc.CurrentAction is AgentActionType.Explore or AgentActionType.Flee
+                    or AgentActionType.SeekFood or AgentActionType.SeekRest or AgentActionType.SeekFuel
+                    or AgentActionType.ApproachPeer ? "Stationary" : npc.CurrentAction.ToString();
+                context.text += $"\nResearch · NPC {npc.Id:00} · {action}";
+            }
         }
 
         private void ShowSocialResearch(WorldSnapshot snapshot)
         {
-            status.text += $"\nDirected ties {world.DirectedRelationshipCount}   F10 admin import R8";
+            status.text += $"\nDirected ties {world.DirectedRelationshipCount}" +
+                (world.IsSettlement ? "" : "   F10 admin import R8");
             if (snapshot.Agents.Count == 0)
                 return;
             var owner = snapshot.Agents[ownerIndex % snapshot.Agents.Count];
             int peer = peerIndex % (snapshot.Agents.Count + 1);
             int peerId = peer == snapshot.Agents.Count ? State.Id : snapshot.Agents[peer].Id;
+            if (world.IsSettlement)
+            {
+                var pose = world.GetSettlementPose(owner.Id);
+                var known = world.GetKnownSettlementSurfaces(owner.Id);
+                context.text += $"\nNPC {owner.Id:00}   Home {world.GetSettlementHome(owner.Id):00}" +
+                    $"\nSurface {pose.Surface}   Y {pose.Point.Y:F2} m   Known {known.Count}" +
+                    $"\n{owner.CurrentAction}   Hunger {owner.Needs.Hunger:P0}   Fatigue {owner.Needs.Fatigue:P0}";
+                if (owner.Decision.HasTargetPosition)
+                    context.text += $"\nIntent target {owner.Decision.TargetPosition.X:F1}, {owner.Decision.TargetPosition.Y:F1}";
+            }
             var opinion = world.GetRelationship(owner.Id, peerId);
             context.text += $"\nResearch: {owner.Id:00} to {peerId:00}   Left / Right";
             if (opinion == null)

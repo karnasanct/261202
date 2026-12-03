@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -8,6 +9,56 @@ using System.Text.Json;
 using Game.Simulation.Core;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+
+#if R10_EXPERIMENTS
+if (args.Length == 2 && args[0] == "r10-b1")
+{
+    R10Experiments.ProposalReplay(args[1]);
+    return;
+}
+if (args.Length == 2 && args[0] == "r10")
+{
+    R10Experiments.Run(args[1]);
+    return;
+}
+#endif
+
+if (args.Length > 1 && args[0] == "settlement")
+{
+    var scenario = SettlementScenario.Read(File.ReadAllBytes(args[1]));
+    var world = SimulationWorld.CreateSettlement(scenario);
+    int ticks = args.Length > 2 ? int.Parse(args[2]) : 3_000;
+    for (int i = 0; i < 300; ++i) world.Step();
+    var baseline = world.GetSnapshot();
+    var times = new double[ticks];
+    var startPoses = baseline.Agents.Select(agent => world.GetSettlementPose(agent.Id)).ToArray();
+    long allocation = GC.GetAllocatedBytesForCurrentThread();
+    int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
+    long requests = world.SettlementPathRequests, blocked = world.SettlementBlockedMoves;
+    long recovered = world.SettlementRecoveredMoves;
+    for (int i = 0; i < times.Length; ++i)
+    {
+        long stamp = Stopwatch.GetTimestamp();
+        world.Step();
+        times[i] = Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+    }
+    allocation = GC.GetAllocatedBytesForCurrentThread() - allocation;
+    gc0 = GC.CollectionCount(0) - gc0;
+    gc1 = GC.CollectionCount(1) - gc1;
+    gc2 = GC.CollectionCount(2) - gc2;
+    Array.Sort(times);
+    var final = world.GetSnapshot();
+    int moved = final.Agents.Where((agent, index) => !agent.Position.Equals(startPoses[index].Plan)).Count();
+    int changedHeight = final.Agents.Where((agent, index) =>
+        Math.Abs(world.GetSettlementPose(agent.Id).Point.Y - startPoses[index].Point.Y) > 1.4).Count();
+    bool balances = final.VerifyConservation(out var foodError, out var fuelError);
+    Console.WriteLine($"{RuntimeInformation.FrameworkDescription}; seed=42, agents={final.Agents.Count}, warmup=300, ticks={ticks}, simulated seconds={ticks / 10d}");
+    Console.WriteLine($"median={times[times.Length / 2]:F4} ms, P95={times[(int)Math.Ceiling(times.Length * 0.95) - 1]:F4} ms, allocation={allocation / (double)ticks:F1} B/tick, GC={gc0}/{gc1}/{gc2}");
+    Console.WriteLine($"path requests={world.SettlementPathRequests - requests}, blocked first attempts={world.SettlementBlockedMoves - blocked}, recovered in same tick={world.SettlementRecoveredMoves - recovered}, moved agents={moved}, height change >1.4 m={changedHeight}");
+    Console.WriteLine($"food harvested={final.Ledger.FoodHarvested - baseline.Ledger.FoodHarvested}, fuel harvested={final.Ledger.FuelHarvested - baseline.Ledger.FuelHarvested}, trades={final.Ledger.CompletedTrades - baseline.Ledger.CompletedTrades}, conservation={balances} ({foodError}/{fuelError})");
+    Console.WriteLine($"warmup activity: food harvested={baseline.Ledger.FoodHarvested}, fuel harvested={baseline.Ledger.FuelHarvested}, food consumed={baseline.Ledger.FoodConsumed}, trades={baseline.Ledger.CompletedTrades}");
+    return;
+}
 
 if (args.Length > 0 && args[0] == "trace")
 {

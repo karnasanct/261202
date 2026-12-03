@@ -6,8 +6,8 @@ Core owns the clock, seeded world, independent agent state, immutable snapshots,
 | --- | --- | --- |
 | `Game.Simulation.Core` | None | Simulation, cognition, and scheduling. `noEngineReferences: true`. Compiled dependency is only `netstandard 2.1.0.0`. |
 | `Game.Simulation.Unity` | Core | Bootstrap indicator, viewer, cognition inspector, intervention controls, and 2D agent/world plot. |
-| `Game.Simulation.Editor` | Unity | Scene and asset builders. Editor only. |
-| `Game.Simulation.Tests.EditMode` | Core | Core contracts, deterministic scheduler, and R2 cognition/decision tests. |
+| `Game.Simulation.Editor` | Unity, Core | Scene and asset builders. Editor only. |
+| `Game.Simulation.Tests.EditMode` | Core, Unity, Editor | Core contracts, deterministic scheduler, and Editor integration tests. |
 | `Game.Simulation.Tests.PlayMode` | Unity, Core | Bootstrap, viewer, and R2 cognition/intervention scene tests. |
 
 ## R2 Cognition & Tick Pipeline
@@ -17,6 +17,12 @@ The compiled project graph is strictly acyclic. In autonomous cognition mode (`S
 1. **Perception & Memory (`PerceptionSystem`, `AgentMemory`)**: Every agent observes the same tick-start world state within its limited `PerceptionRadius` (`22.0`). Beliefs decay and expire over time (`DefaultMaxAgeTicks = 240`, bounded capacity `12`). Contradictory evidence invalidates stale beliefs only when the remembered location is re-observed within perception range; changes outside perception range remain stale.
 2. **Pure Decision (`ICognitionPolicy` / `UtilityCognitionPolicy`)**: Policies receive only self-state, current local observations, and the agent's own memory—never global world arrays. Candidates (`Flee`, `Eat`, `SeekFood`, `Rest`, `SeekRest`, `Explore`, `Idle`) are scored continuously by needs, individual weights, remembered confidence, and risk-aware movement lookahead, with commitment hysteresis (including smooth `Flee` exit hysteresis), urgent threat interruption, and deterministic tie-breaking.
 3. **Authoritative Application (`SimulationWorld`)**: Movement is clamped to authoritative speed and world bounds (no teleportation). Finite shared food consumption is resolved deterministically by `(distance squared ascending, AgentId ascending)`, never creating resources or going negative.
+
+## Settlement and R10 boundaries
+
+- V1 settlement builders bake local collider geometry to a project-owned triangle graph. Engine-independent Core owns committed XYZ/surface poses, personal route knowledge, spacing, access checks, resource accounting, and tick application. Unity handles input, presentation, and the authoring bake.
+- R10 Adaptive and Assisted use bounded last-observed pursuit evidence and route-recovery state. Recovery evaluates learned surfaces, tries alternative crossing points and can defer a blocked destination. Trade still passes authoritative checks. V1 settlement saves remain v5, research Baseline uses v6, and Adaptive/Assisted write v7 while reading v6.
+- The Unity-only Assisted scheduler uses local asynchronous Qwen calls. Validated proposals can apply a temporary candidate score preference. Core retains the decision and world authority. Research recording receives actual evidence and outcomes and writes bounded JSONL asynchronously outside project assets. Sessions and F8 exports are local.
 
 ## Viewer & Scene Builders
 

@@ -17,7 +17,13 @@
 | A2 | Foundation Hardening and Director acceptance | Complete. See the verification ledger for residual findings and video evidence. |
 | V0 | Vertical Slice Design | Complete. Director approved the regional spatial design. |
 | V1.1 | Regional Terrain & Spatial Foundation | Complete. Director approved after automated verification and spatial/video Live QA. |
-| V1.2 | Settlement Architecture & Navigation | Current design phase. |
+| V1.2 | Settlement architecture and walkable navigation | Implemented. Preserve the architecture showcase and saved settlement. Complete outstanding V1 Director QA at closeout. |
+| V1.3 | Living settlement, 50 residents, regional resources and persistence | Implemented and verified in the integrated project. V1 formal closeout pending. |
+| V1.4 | Resident embodiment and Traveler/NPC Experience | Implemented. Physical keyboard/mouse, stairs and upstairs traveler save/restore remain Director QA. |
+| R10 A / B1 | Cognition research modes and optional LAN assistance | Implemented. Local reasoning is limited to bounded score adjustments. |
+| R10 B2a | Korean Cognitive Observatory and session evidence | Director accepted with minor usability backlog. F8 feedback remains deferred. |
+| R10 B2b-1 | Stability and navigation recovery | Integrated automation passed. Focused Director Live QA and residual congestion assessment remain pending. |
+| R10 B2b-2 / B2c | Deeper reasoning and subsequent research verification | Pending. No implementation dispatch at this checkpoint. |
 
 See the [R0 plan](plans/R0_Plan_Draft.md), [project status](PROJECT_STATUS.md), and [verification ledger](PROGRESS.md).
 

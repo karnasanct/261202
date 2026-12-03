@@ -6,6 +6,7 @@ using System.Text;
 using Game.Simulation.Core;
 using TMPro;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Game.Simulation.Unity
 {
@@ -22,6 +23,10 @@ namespace Game.Simulation.Unity
             public Collider Pick;
             public Vector3 From;
             public Vector3 Target;
+            public Vector3 Displacement;
+            public bool Moved;
+            public ResidentPresentation Character;
+            public int Food;
         }
 
         public const int ScenarioSeed = 42;
@@ -35,6 +40,8 @@ namespace Game.Simulation.Unity
         [SerializeField] private Material markerMaterial;
         [SerializeField] private R7Player playable;
         [SerializeField] private R8Host persistentHost;
+        [SerializeField] private ResidentPresentation maleResident;
+        [SerializeField] private ResidentPresentation femaleResident;
 
         private readonly Stopwatch clock = new Stopwatch();
         private readonly Stopwatch coreWatch = new Stopwatch();
@@ -53,12 +60,17 @@ namespace Game.Simulation.Unity
         private double coreMs;
         private double viewMs;
         private long lastBacklog = -1;
+        private Camera eyeCamera;
+        private Renderer[] ownRenderers;
+        private bool renderingEye;
 
         public int? SelectedAgentId => selection.HasValue && selection.Value.Kind == MarkerKind.Agent
             ? selection.Value.Id : (int?)null;
         public int VisualCount => visuals.Count;
         public long Tick => state.Tick;
         public int Speed => runtime.Speed;
+        internal bool IsSettlement => persistentHost != null && persistentHost.Settlement;
+        internal static Vector3 ToScene(SurfacePose pose) => new Vector3(pose.Point.X, pose.Point.Y, pose.Point.Z);
         public bool IsRunning => runtime.IsRunning;
         public Vector2 GroundSize => new Vector2((float)state.Width * SceneScale, (float)state.Height * SceneScale);
 
@@ -66,6 +78,85 @@ namespace Game.Simulation.Unity
             new Vector3((float)(position.X * scale), 0f, (float)(position.Y * scale));
 
         public WorldSnapshot CaptureWorld() => runtime.GetSnapshot();
+
+        public void BindResidentPresentation(ResidentPresentation male, ResidentPresentation female)
+        {
+            maleResident = male;
+            femaleResident = female;
+        }
+
+        private void OnEnable()
+        {
+            RenderPipelineManager.beginCameraRendering += BeginEye;
+            RenderPipelineManager.endCameraRendering += EndEye;
+        }
+
+        private void OnDisable()
+        {
+            RenderPipelineManager.beginCameraRendering -= BeginEye;
+            RenderPipelineManager.endCameraRendering -= EndEye;
+            ClearNpcEye();
+        }
+
+        internal bool TryGetNpcEye(int id, out Vector3 position, out Quaternion facing)
+        {
+            position = default;
+            facing = Quaternion.identity;
+            if (!visuals.TryGetValue((MarkerKind.Agent, id), out var visual))
+                return false;
+            eyeCamera = playable.ViewCamera;
+            ownRenderers = visual.Character != null ? visual.Character.Renderers : new[] { visual.Body };
+            position = visual.Root.position + Vector3.up * 1.55f;
+            facing = visual.Character != null ? visual.Character.Facing : visual.Root.rotation;
+            return true;
+        }
+
+        internal void ClearNpcEye()
+        {
+            SetEyeHidden(false);
+            eyeCamera = null;
+            ownRenderers = null;
+        }
+
+        private void BeginEye(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera == eyeCamera)
+                SetEyeHidden(true);
+        }
+
+        private void EndEye(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera == eyeCamera)
+                SetEyeHidden(false);
+        }
+
+        private void SetEyeHidden(bool hidden)
+        {
+            if (renderingEye == hidden)
+                return;
+            renderingEye = hidden;
+            if (ownRenderers != null)
+                foreach (var renderer in ownRenderers)
+                    if (renderer != null)
+                        renderer.forceRenderingOff = hidden;
+        }
+
+        internal bool TryGetPresentedNpc(int id, out AgentState npc, out bool moved)
+        {
+            moved = false;
+            npc = default;
+            if (!visuals.TryGetValue((MarkerKind.Agent, id), out var visual))
+                return false;
+            foreach (var agent in state.Agents)
+            {
+                if (agent.Id != id)
+                    continue;
+                npc = agent;
+                moved = visual.Moved;
+                return true;
+            }
+            return false;
+        }
 
         public bool TryGetAgentVisual(int id, out Transform instance)
         {
@@ -239,6 +330,13 @@ namespace Game.Simulation.Unity
                 var range = kind == WorldEntityKind.Peer ? SimulationWorld.AuthoritativeBarterRange
                     : kind == WorldEntityKind.Rest ? SimulationWorld.DefaultRestRadius
                     : SimulationWorld.AuthoritativeInteractionRange;
+                if (IsSettlement)
+                {
+                    if (kind == WorldEntityKind.Rest)
+                        range = 2.5;
+                    return persistentHost.World.CanInteractInSettlement(playable.State.Id, kind, entry.Key.Id, range)
+                        ? (kind, entry.Key.Id) : default;
+                }
                 var offset = entry.Value.Target - ToGround(playable.State.Position, SceneScale);
                 return offset.sqrMagnitude <= range * range * SceneScale * SceneScale ? (kind, entry.Key.Id) : default;
             }
@@ -285,8 +383,9 @@ namespace Game.Simulation.Unity
         private void Publish(bool snap)
         {
             viewWatch.Restart();
+            var previous = state;
             state = runtime.GetPresentationSnapshot(SelectedAgentId);
-            SynchronizeVisuals(snap);
+            SynchronizeVisuals(snap, previous);
             if (playable != null)
             {
                 playable.Present(snap, state);
@@ -300,7 +399,7 @@ namespace Game.Simulation.Unity
             RefreshStatus();
         }
 
-        private void SynchronizeVisuals(bool snap)
+        private void SynchronizeVisuals(bool snap, WorldSnapshot previous)
         {
             seen.Clear();
             foreach (var agent in state.Agents)
@@ -317,6 +416,20 @@ namespace Game.Simulation.Unity
                     _ => new Color(0.23f, 0.77f, 0.72f)
                 };
                 Present(MarkerKind.Agent, agent.Id, agent.Position, color, snap);
+                if (IsSettlement && visuals.TryGetValue((MarkerKind.Agent, agent.Id), out var visual))
+                {
+                    bool gathered = !snap && previous != null && state.Tick == previous.Tick + 1 &&
+                        agent.CurrentAction == AgentActionType.GatherFood && agent.Inventory.Food > visual.Food &&
+                        state.Ledger.FoodHarvested > previous.Ledger.FoodHarvested &&
+                        state.Ledger.CompletedTrades == previous.Ledger.CompletedTrades;
+                    visual.Food = agent.Inventory.Food;
+                    if (visual.Character != null)
+                    {
+                        float seconds = snap || previous == null ? 0 :
+                            (state.Tick - previous.Tick) / (float)persistentHost.World.TicksPerSecond;
+                        visual.Character.Present(visual.Displacement, seconds, gathered, snap);
+                    }
+                }
             }
 
             foreach (var site in state.FoodSources)
@@ -326,7 +439,8 @@ namespace Game.Simulation.Unity
                 Present(MarkerKind.Fuel, site.Id, site.Position, new Color(0.92f, 0.55f, 0.22f),
                     true, (float)site.Quantity / site.MaxQuantity);
             foreach (var site in state.RestLocations)
-                Present(MarkerKind.Rest, site.Id, site.Position, new Color(0.31f, 0.55f, 0.91f), true);
+                if (!IsSettlement || site.Id >= 100)
+                    Present(MarkerKind.Rest, site.Id, site.Position, new Color(0.31f, 0.55f, 0.91f), true);
             foreach (var site in state.DangerSources)
                 Present(MarkerKind.Danger, site.Id, site.Position, new Color(0.91f, 0.24f, 0.25f), true);
 
@@ -348,7 +462,10 @@ namespace Game.Simulation.Unity
         private void Present(MarkerKind kind, int id, WorldPosition position, Color color, bool snap, float stock = 1f)
         {
             var key = (kind, id);
-            var target = ToGround(position, SceneScale);
+            var target = IsSettlement ? kind == MarkerKind.Agent
+                ? ToScene(persistentHost.World.GetSettlementPose(id))
+                : ToScene(persistentHost.World.GetSettlementAnchor(ToEntity(kind), id))
+                : ToGround(position, SceneScale);
             seen.Add(key);
             if (!visuals.TryGetValue(key, out var visual))
             {
@@ -358,6 +475,14 @@ namespace Game.Simulation.Unity
             }
             if (snap)
                 visual.Root.localPosition = target;
+            visual.Moved = !snap && (target - visual.Target).sqrMagnitude > 0.000001f;
+            visual.Displacement = snap ? Vector3.zero : target - visual.Target;
+            if (kind == MarkerKind.Agent && visual.Character == null && IsSettlement)
+            {
+                var horizontal = Vector3.ProjectOnPlane(visual.Displacement, Vector3.up);
+                if (horizontal.sqrMagnitude > 0.000001f)
+                    visual.Root.rotation = Quaternion.LookRotation(horizontal);
+            }
             visual.From = visual.Root.localPosition;
             visual.Target = target;
 
@@ -367,8 +492,10 @@ namespace Game.Simulation.Unity
                 foreach (var operation in state.SourceOperations)
                     if (operation.Kind == resource && operation.Id == id && (operation.Suspended || operation.Disabled))
                         color *= 0.48f;
-                visual.Stock.localScale = new Vector3(0.85f, Mathf.Max(0.03f, stock * 1.75f), 0.85f);
-                visual.Stock.localPosition = Vector3.up * (0.18f + visual.Stock.localScale.y * 0.5f);
+                float width = IsSettlement ? 0.42f : 0.85f;
+                float height = IsSettlement ? 0.55f : 1.75f;
+                visual.Stock.localScale = new Vector3(width, Mathf.Max(0.03f, stock * height), width);
+                visual.Stock.localPosition = Vector3.up * ((IsSettlement ? 0.10f : 0.18f) + visual.Stock.localScale.y * 0.5f);
             }
 
             tint.SetColor("_BaseColor", color);
@@ -383,8 +510,10 @@ namespace Game.Simulation.Unity
             bool source = kind == MarkerKind.Food || kind == MarkerKind.Fuel;
             var body = GameObject.CreatePrimitive(agent ? PrimitiveType.Capsule : PrimitiveType.Cube);
             body.transform.SetParent(root, false);
-            body.transform.localScale = agent ? new Vector3(0.65f, 0.85f, 0.65f)
-                : source ? Vector3.one : new Vector3(1.8f, kind == MarkerKind.Rest ? 0.48f : 1.5f, 1.8f);
+            float residentWidth = IsSettlement ? 0.47f : 0.65f;
+            float markerWidth = IsSettlement ? 0.75f : 1.8f;
+            body.transform.localScale = agent ? new Vector3(residentWidth, 0.85f, residentWidth)
+                : source ? Vector3.one : new Vector3(markerWidth, kind == MarkerKind.Rest ? 0.48f : 1.5f, markerWidth);
             body.transform.localPosition = Vector3.up * (agent ? 0.85f : body.transform.localScale.y * 0.5f);
             var renderer = body.GetComponent<Renderer>();
             renderer.sharedMaterial = markerMaterial;
@@ -395,18 +524,38 @@ namespace Game.Simulation.Unity
                 // The pedestal stays pickable when renewable stock is empty.
                 var pedestal = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 pedestal.transform.SetParent(root, false);
-                pedestal.transform.localPosition = Vector3.up * 0.1f;
-                pedestal.transform.localScale = new Vector3(1.35f, 0.2f, 1.35f);
+                pedestal.transform.localPosition = Vector3.up * (IsSettlement ? 0.05f : 0.1f);
+                pedestal.transform.localScale = IsSettlement ? new Vector3(0.65f, 0.1f, 0.65f)
+                    : new Vector3(1.35f, 0.2f, 1.35f);
                 pedestal.GetComponent<Renderer>().sharedMaterial = markerMaterial;
                 collider.enabled = false;
                 collider = root.gameObject.AddComponent<BoxCollider>();
-                ((BoxCollider)collider).center = new Vector3(0, 0.65f, 0);
-                ((BoxCollider)collider).size = new Vector3(1.45f, 1.3f, 1.45f);
+                ((BoxCollider)collider).center = new Vector3(0, IsSettlement ? 0.35f : 0.65f, 0);
+                ((BoxCollider)collider).size = IsSettlement ? new Vector3(0.76f, 0.7f, 0.76f)
+                    : new Vector3(1.45f, 1.3f, 1.45f);
                 collider.isTrigger = true;
                 pedestal.GetComponent<Collider>().enabled = false;
             }
-            return new Visual { Root = root, Body = renderer, Pick = collider, Stock = source ? body.transform : null };
+            var visual = new Visual { Root = root, Body = renderer, Pick = collider, Stock = source ? body.transform : null };
+            if (agent && IsSettlement)
+            {
+                var prefab = (id & 1) == 0 ? femaleResident : maleResident;
+                if (prefab != null)
+                {
+                    visual.Character = Instantiate(prefab, root, false);
+                    renderer.enabled = false;
+                }
+            }
+            return visual;
         }
+
+        private static WorldEntityKind ToEntity(MarkerKind kind) => kind switch
+        {
+            MarkerKind.Food => WorldEntityKind.Food,
+            MarkerKind.Fuel => WorldEntityKind.Fuel,
+            MarkerKind.Rest => WorldEntityKind.Rest,
+            _ => WorldEntityKind.Danger
+        };
 
         private void RefreshStatus()
         {

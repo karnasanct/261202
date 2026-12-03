@@ -28,6 +28,7 @@ namespace Game.Simulation.Core
         public AgentState Player => absentTraveler ?? (HumanPlayerId != 0
             ? agents[FindAgentIndex(HumanPlayerId)] : throw new InvalidOperationException("No human player."));
         public int PlayerActionTicksRemaining => (int)Math.Max(0, actionEnd - Tick);
+        public bool PlayerSettlementResting => IsSettlement && playerAction.Kind == PlayerCommand.Rest;
         public string PlayerFeedback => playerFeedback;
         public IReadOnlyList<(long Tick, PlayerCommand Command, int Target, long Offer, string Outcome)> GetPlayerHistory() =>
             playerEvents.ToArray();
@@ -40,12 +41,12 @@ namespace Game.Simulation.Core
             return world;
         }
 
-        private void ResetPlayer()
+        private void ResetPlayer(WorldPosition? spawn = null)
         {
             absentTraveler = null;
             absentMemory = null;
             formerTravelerIndex = 0;
-            RegisterAgent(HumanPlayerId, new WorldPosition(28, 27), new AgentNeeds(0.45, 0.4, 1),
+            RegisterAgent(HumanPlayerId, spawn ?? new WorldPosition(28, 27), new AgentNeeds(0.45, 0.4, 1),
                 AgentWeights.Default, PerceptionSystem.DefaultPerceptionRadius, new AgentInventory(1, 1), AgentSkills.Default);
             playerMovement = previousMovement = default;
             playerInput = playerAction = default;
@@ -87,7 +88,8 @@ namespace Game.Simulation.Core
         private int NearbyPeer(int id, WorldPosition position)
         {
             int index = id == HumanPlayerId ? -1 : FindAgentIndex(id);
-            return index >= 0 && Within(position, agents[index].Position, AuthoritativeBarterRange) ? index : -1;
+            return index >= 0 && Within(position, agents[index].Position, AuthoritativeBarterRange) &&
+                PeerReachable(HumanPlayerId, id) ? index : -1;
         }
 
         private AgentIntent DecidePlayer(AgentState self, long tick)
@@ -203,7 +205,7 @@ namespace Game.Simulation.Core
                 else
                 {
                     playerAction = input;
-                    actionEnd = tick + ActionTicks - 1;
+                    actionEnd = PlayerSettlementResting ? 0 : tick + ActionTicks - 1;
                     RecordPlayer(tick, input, "Action started.");
                 }
             }
@@ -219,7 +221,7 @@ namespace Game.Simulation.Core
                 return idle;
             }
 
-            completingAction = tick == actionEnd;
+            completingAction = PlayerSettlementResting ? self.Needs.Fatigue <= 0.04 : tick == actionEnd;
             return completingAction || action == AgentActionType.Rest
                 ? PlayerIntent(action, playerAction.Target, position) : idle;
         }
@@ -231,21 +233,24 @@ namespace Game.Simulation.Core
             if (command == PlayerCommand.Rest)
             {
                 int index = FindRestIndex(restLocations, id);
-                if (index >= 0 && Within(self.Position, restLocations[index].Position, restLocations[index].Radius))
+                if (index >= 0 && Within(self.Position, restLocations[index].Position, restLocations[index].Radius) &&
+                    CanInteractInSettlement(self.Id, WorldEntityKind.Rest, id, restLocations[index].Radius))
                     return AgentActionType.Rest;
             }
             if (command == PlayerCommand.GatherFood && self.Inventory.RemainingCapacity > 0)
             {
                 int index = FindFoodIndex(foodSources, id);
                 if (index >= 0 && !foodSources[index].IsDepleted && !IsDisabled(ResourceKind.Food, id) &&
-                    Within(self.Position, foodSources[index].Position, AuthoritativeInteractionRange))
+                    Within(self.Position, foodSources[index].Position, AuthoritativeInteractionRange) &&
+                    CanInteractInSettlement(self.Id, WorldEntityKind.Food, id, AuthoritativeInteractionRange))
                     return AgentActionType.GatherFood;
             }
             if (command == PlayerCommand.GatherFuel && self.Inventory.RemainingCapacity > 0)
             {
                 int index = FindFuelIndex(fuelSources, id);
                 if (index >= 0 && !fuelSources[index].IsDepleted && !IsDisabled(ResourceKind.Fuel, id) &&
-                    Within(self.Position, fuelSources[index].Position, AuthoritativeInteractionRange))
+                    Within(self.Position, fuelSources[index].Position, AuthoritativeInteractionRange) &&
+                    CanInteractInSettlement(self.Id, WorldEntityKind.Fuel, id, AuthoritativeInteractionRange))
                     return AgentActionType.GatherFuel;
             }
             return AgentActionType.Idle;

@@ -1,10 +1,12 @@
 {
   "name": "Game.Simulation.Editor",
   "references": [
+    "Game.Simulation.Core",
     "Game.Simulation.Unity",
     "UnityEngine.UI",
     "Unity.TextMeshPro",
-    "Unity.InputSystem"
+    "Unity.InputSystem",
+    "Unity.RenderPipelines.Universal.Runtime"
   ],
   "includePlatforms": [
     "Editor"

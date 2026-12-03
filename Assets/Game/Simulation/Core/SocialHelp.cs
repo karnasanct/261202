@@ -67,7 +67,7 @@ namespace Game.Simulation.Core
             helpReadyAt[sender] = tick + HelpCooldown;
         }
 
-        private bool SuggestHelpRequest(AgentState self, AgentIntent intent, long tick)
+        private bool SuggestHelpRequest(AgentState self, AgentIntent intent, long tick, ResearchResident research)
         {
             if (!SocialEnabled || self.Id == HumanPlayerId || self.Needs.Hunger < 0.54 ||
                 self.Inventory.Food != 0 || self.Inventory.RemainingCapacity == 0 ||
@@ -79,10 +79,39 @@ namespace Game.Simulation.Core
             double preference = 0;
             foreach (var peer in observationBuffer.VisiblePeers)
             {
-                if (!Within(self.Position, peer.Position, AuthoritativeBarterRange))
+                if (!Within(self.Position, peer.Position, AuthoritativeBarterRange) || !PeerReachable(self.Id, peer.PeerId))
                     continue;
                 var relationship = FindRelationship(self.Id, peer.PeerId);
                 double value = SocialInfluence ? relationship?.Preference ?? 0 : 0;
+                if (research != null)
+                {
+                    double adjustment = 0;
+                    long evidenceTick = 0, evidenceId = 0;
+                    if (research.Adaptive && relationship != null)
+                    {
+                        // Reuse the actual directed episodes. Refusals are recent contrary evidence,
+                        // and are superseded by a later cooperative outcome.
+                        for (int i = relationship.Evidence.Count - 1; i >= 0; --i)
+                        {
+                            var experience = relationship.Evidence[i];
+                            if (tick - experience.Tick > 600 || experience.Outcome == SocialExperience.Help ||
+                                experience.Outcome == SocialExperience.Exchange)
+                                break;
+                            if (experience.Outcome == SocialExperience.Declined)
+                            {
+                                adjustment -= 0.045;
+                                if (evidenceId == 0)
+                                {
+                                    evidenceTick = experience.Tick;
+                                    evidenceId = experience.EventId;
+                                }
+                            }
+                        }
+                    }
+                    value += adjustment;
+                    research.Record(new CognitiveScore(AgentActionType.Idle, peer.PeerId,
+                        "Help target preference (must exceed zero)", value, adjustment, evidenceTick, evidenceId));
+                }
                 if (value > preference || (value > 0 && value == preference && peer.PeerId < candidate.PeerId))
                 {
                     preference = value;
@@ -92,6 +121,7 @@ namespace Game.Simulation.Core
             if (candidate.PeerId == 0)
                 return false;
             Communicate(self.Id, candidate.PeerId, HelpKind.RequestFood, tick);
+            research?.RecordHelpRequest(nextHelpId, candidate.PeerId);
             return true;
         }
 
@@ -143,8 +173,10 @@ namespace Game.Simulation.Core
                 if (offer.Created >= tick)
                     continue;
                 if (sender < 0 || recipient < 0 || offer.Expires <= tick ||
-                    !Within(agents[sender].Position, agents[recipient].Position, AuthoritativeBarterRange))
+                    !Within(agents[sender].Position, agents[recipient].Position, AuthoritativeBarterRange) ||
+                    !PeerReachable(offer.Sender, offer.Recipient))
                 {
+                    RecordResearchHelp(offer, tick, CognitiveOutcome.NotObserved, false);
                     FinishHelp(offer, "Help request or offer expired or moved out of range.");
                     continue;
                 }
@@ -166,6 +198,7 @@ namespace Game.Simulation.Core
 
                 if (urgent)
                 {
+                    RecordResearchHelp(offer, tick, CognitiveOutcome.Interrupted, true);
                     FinishHelp(offer, "Danger interrupted help.");
                     continue;
                 }
@@ -189,10 +222,12 @@ namespace Game.Simulation.Core
                 if (!willing)
                 {
                     ObservePair(offer.Sender, offer.Recipient, tick, offer.Id, SocialExperience.Declined);
+                    RecordResearchHelp(offer, tick, CognitiveOutcome.Refused, true);
                     FinishHelp(offer, "Help declined.");
                 }
                 else if (workingInventoriesScratch[donor].Food == 0 || !workingInventoriesScratch[receiver].CanAdd(1))
                 {
+                    RecordResearchHelp(offer, tick, CognitiveOutcome.Failed, true);
                     FinishHelp(offer, "Help could not transfer: stock or capacity.");
                 }
                 else
@@ -201,6 +236,7 @@ namespace Game.Simulation.Core
                     workingInventoriesScratch[receiver] = workingInventoriesScratch[receiver].WithDelta(ResourceKind.Food, 1);
                     tradedThisTickScratch[donor] = tradedThisTickScratch[receiver] = true;
                     ObservePair(offer.Sender, offer.Recipient, tick, offer.Id, SocialExperience.Help);
+                    RecordResearchHelp(offer, tick, CognitiveOutcome.Success, true);
                     FinishHelp(offer, "Help accepted: one food transferred.");
                 }
             }

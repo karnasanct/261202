@@ -7,6 +7,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace Game.Simulation.Editor
@@ -317,6 +318,7 @@ namespace Game.Simulation.Editor
             root.transform.SetPositionAndRotation(start,
                 Quaternion.LookRotation(V11Layout.At(V11Layout.Portal - V11Layout.Square.center, 0)));
             var camera = Root(scene, "Observer Camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
+            camera.GetUniversalAdditionalCameraData();
             camera.tag = "MainCamera";
             camera.transform.SetParent(root.transform, false);
             camera.transform.localPosition = V11Layout.EyeHeight * Vector3.up;
@@ -352,6 +354,7 @@ namespace Game.Simulation.Editor
         private static void BuildLight(Scene scene)
         {
             var sun = Root(scene, "Afternoon Light", typeof(Light)).GetComponent<Light>();
+            sun.GetUniversalAdditionalLightData();
             sun.transform.rotation = Quaternion.Euler(40f, -48f, 0f);
             sun.type = LightType.Directional;
             sun.color = new Color(1f, 0.95f, 0.85f);

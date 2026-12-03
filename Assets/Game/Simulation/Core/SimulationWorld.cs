@@ -726,7 +726,7 @@ namespace Game.Simulation.Core
             }
 
             if (PerceptionSystem.DistanceSquared(proposer.Position, responder.Position) >
-                AuthoritativeBarterRange * AuthoritativeBarterRange)
+                AuthoritativeBarterRange * AuthoritativeBarterRange || !PeerReachable(proposer.Id, responder.Id))
             {
                 RecordTrade(new TradeRecord(Tick, offer.OfferId, offer.ProposerId, responderId,
                     offer.OfferedKind, offer.OfferedQuantity, offer.RequestedKind, offer.RequestedQuantity,
@@ -823,6 +823,7 @@ namespace Game.Simulation.Core
             {
                 var agent = agents[i];
                 var memory = memories[i];
+                settlement?.BeginObservation(agent.Id);
 
                 PerceptionSystem.ObserveAndUpdateMemory(
                     resourceCirculationEnabled ? i : -1,
@@ -839,7 +840,8 @@ namespace Game.Simulation.Core
                     observationBuffer,
                      useTickStartPositions: true,
                      useLegacyPeerOrder: HumanPlayerId == 0,
-                     hiddenOfferProposer: agent.Id == visibleOfferRecipient ? 0 : HumanPlayerId);
+                     hiddenOfferProposer: agent.Id == visibleOfferRecipient ? 0 : HumanPlayerId,
+                     visible: settlement?.Visible);
 
                 double perceivedSafety = PerceptionSystem.ComputePerceivedSafety(
                     agent.Position, agent.Weights, observationBuffer, memory);
@@ -870,7 +872,11 @@ namespace Game.Simulation.Core
                     GetLocalRelationships(agent.Id),
                     SocialEnabled ? TicksPerSecond : 0);
 
-                intentScratch[i] = agent.Id == HumanPlayerId && HumanPlayerId != 0
+                var research = BeginCognitiveResearch(observedSelf, memory, nextTick);
+                intentScratch[i] = research != null && cognitionPolicy is UtilityCognitionPolicy utility
+                    ? utility.Decide(observedSelf, perceptionView, memory.Entries, bounds, Seed, nextTick,
+                        hasExploreTarget[i], exploreTargets[i], research)
+                    : agent.Id == HumanPlayerId && HumanPlayerId != 0
                     ? DecidePlayer(observedSelf, nextTick)
                     : cognitionPolicy.Decide(
                     observedSelf,
@@ -881,7 +887,13 @@ namespace Game.Simulation.Core
                     nextTick,
                     hasExploreTarget[i],
                     exploreTargets[i]);
-                if (SocialEnabled && SuggestHelpRequest(observedSelf, intentScratch[i], nextTick))
+                if (research != null)
+                {
+                    bool waitingForFood = helpOffers.TryGetValue(agent.Id, out var pending) &&
+                        pending.Kind == HelpKind.RequestFood && pending.Expires > nextTick;
+                    research.Propose(intentScratch[i], perceptionView, waitingForFood);
+                }
+                if (SocialEnabled && SuggestHelpRequest(observedSelf, intentScratch[i], nextTick, research))
                     intentScratch[i] = HoldForHelp(observedSelf, intentScratch[i]);
             }
 
@@ -924,13 +936,17 @@ namespace Game.Simulation.Core
                     continue;
 
                 double distSq = PerceptionSystem.DistanceSquared(agents[i].Position, nextFood[foodIdx].Position);
-                if (distSq <= interactionRangeSq)
+                if (distSq <= interactionRangeSq &&
+                    CanInteractInSettlement(agents[i].Id, WorldEntityKind.Food, nextFood[foodIdx].Id, AuthoritativeInteractionRange))
                 {
                     int desired = isR3Gather
                         ? Math.Min(agents[i].Skills.FoodHarvestYield, workingInventoriesScratch[i].RemainingCapacity)
                         : 1;
                     if (desired > 0)
+                    {
+                        RecordResearchClaim(agents[i].Id, Math.Min(desired, (int)Math.Floor(nextFood[foodIdx].Quantity + 1e-9d)));
                         resourceClaimsScratch.Add(new ResourceClaim(i, agents[i].Id, foodIdx, nextFood[foodIdx].Id, distSq, desired));
+                    }
                 }
             }
 
@@ -964,6 +980,7 @@ namespace Game.Simulation.Core
                     nextFood[claim.SourceIndex] = new FoodSourceState(food.Id, food.Position, remaining, food.MaxQuantity);
                     workingInventoriesScratch[claim.AgentIndex] = workingInventoriesScratch[claim.AgentIndex].WithDelta(ResourceKind.Food, harvested);
                     foodHarvested += harvested;
+                    RecordResearchAmount(claim.AgentId, harvested);
                     gatheredThisTickScratch[claim.AgentIndex] = true;
                 }
             }
@@ -983,11 +1000,15 @@ namespace Game.Simulation.Core
                         continue;
 
                     double distSq = PerceptionSystem.DistanceSquared(agents[i].Position, nextFuel[fuelIdx].Position);
-                    if (distSq <= interactionRangeSq)
+                    if (distSq <= interactionRangeSq &&
+                        CanInteractInSettlement(agents[i].Id, WorldEntityKind.Fuel, nextFuel[fuelIdx].Id, AuthoritativeInteractionRange))
                     {
                         int desired = Math.Min(agents[i].Skills.FuelHarvestYield, workingInventoriesScratch[i].RemainingCapacity);
                         if (desired > 0)
+                        {
+                            RecordResearchClaim(agents[i].Id, Math.Min(desired, nextFuel[fuelIdx].Quantity));
                             resourceClaimsScratch.Add(new ResourceClaim(i, agents[i].Id, fuelIdx, nextFuel[fuelIdx].Id, distSq, desired));
+                        }
                     }
                 }
 
@@ -1009,12 +1030,15 @@ namespace Game.Simulation.Core
                     nextFuel[claim.SourceIndex] = new FuelSourceState(fuel.Id, fuel.Position, fuel.Quantity - harvested, fuel.MaxQuantity);
                     workingInventoriesScratch[claim.AgentIndex] = workingInventoriesScratch[claim.AgentIndex].WithDelta(ResourceKind.Fuel, harvested);
                     fuelHarvested += harvested;
+                    RecordResearchAmount(claim.AgentId, harvested);
                     gatheredThisTickScratch[claim.AgentIndex] = true;
                 }
             }
 
             // 3C. Authoritative Consumption from Inventory (before barter to prevent eat+trade double-spend).
             var nextNeedsArray = observedNeedsScratch;
+            double tickSeconds = 1d / TicksPerSecond;
+            double hungerDrift = IsSettlement ? SettlementPhysiology.Hunger(tickSeconds) : HungerDriftPerTick;
             for (int i = 0; i < count; i++)
             {
                 var agent = agents[i];
@@ -1029,11 +1053,12 @@ namespace Game.Simulation.Core
                     {
                         workingInventoriesScratch[i] = workingInventoriesScratch[i].WithDelta(ResourceKind.Food, -1);
                         foodConsumed += 1.0d;
-                        hunger -= InventoryFoodHungerRecovery;
+                        RecordResearchAmount(agent.Id, 1);
+                        hunger -= IsSettlement ? SettlementPhysiology.FoodRecovery : InventoryFoodHungerRecovery;
                     }
                     else
                     {
-                        hunger += HungerDriftPerTick;
+                        hunger += hungerDrift;
                     }
                 }
                 else if (consumedFractionScratch[i] > 0d)
@@ -1042,7 +1067,7 @@ namespace Game.Simulation.Core
                 }
                 else
                 {
-                    hunger += HungerDriftPerTick;
+                    hunger += hungerDrift;
                 }
 
                 bool rested = false;
@@ -1052,12 +1077,14 @@ namespace Game.Simulation.Core
                     if (restIdx >= 0)
                     {
                         var rest = restLocations[restIdx];
-                        if (PerceptionSystem.DistanceSquared(agent.Position, rest.Position) <= rest.Radius * rest.Radius)
+                        if (PerceptionSystem.DistanceSquared(agent.Position, rest.Position) <= rest.Radius * rest.Radius &&
+                            CanInteractInSettlement(agent.Id, WorldEntityKind.Rest, rest.Id, rest.Radius))
                         {
-                            fatigue -= FatigueRecoveryPerTick;
+                            fatigue -= IsSettlement ? SettlementPhysiology.RestRecovery(tickSeconds, fatigue)
+                                : FatigueRecoveryPerTick;
                             // A player rest action can spend fuel once, on its completion tick.
                             bool canUseFuel = agent.Id != HumanPlayerId || completingAction;
-                            if (canUseFuel && resourceCirculationEnabled &&
+                            if (!IsSettlement && canUseFuel && resourceCirculationEnabled &&
                                 workingInventoriesScratch[i].Fuel >= 1 && fatigue >= 0.35d)
                             {
                                 workingInventoriesScratch[i] = workingInventoriesScratch[i].WithDelta(ResourceKind.Fuel, -1);
@@ -1065,17 +1092,20 @@ namespace Game.Simulation.Core
                                 fatigue -= FuelEnhancedFatigueRecovery;
                             }
                             rested = true;
+                            var research = FindResearchResident(agent.Id);
+                            if (research != null)
+                                research.Rested = true;
                         }
                     }
                 }
 
                 if (!rested)
                 {
-                    double drift = intent.Action == AgentActionType.Idle
-                        ? IdleFatigueDriftPerTick
-                        : ActiveFatigueDriftPerTick;
-                    if (gatheredThisTickScratch[i])
-                        drift += GatherFatigueCostPerTick;
+                    double drift = IsSettlement
+                        ? SettlementPhysiology.AwakeFatigue(tickSeconds, intent.Action != AgentActionType.Idle,
+                            gatheredThisTickScratch[i])
+                        : (intent.Action == AgentActionType.Idle ? IdleFatigueDriftPerTick : ActiveFatigueDriftPerTick) +
+                            (gatheredThisTickScratch[i] ? GatherFatigueCostPerTick : 0);
                     fatigue += drift;
                 }
 
@@ -1094,6 +1124,8 @@ namespace Game.Simulation.Core
             }
 
             // 3E. Build final AgentState array and publish atomically.
+            if (settlement != null)
+                MoveSettlementActors(count, nextTick);
             var nextAgents = GetNextAgentBuffer();
             for (int i = 0; i < count; i++)
             {
@@ -1103,7 +1135,8 @@ namespace Game.Simulation.Core
                 double movementLimit = SocialEnabled && agent.Id != HumanPlayerId
                     ? UtilityCognitionPolicy.WalkingStep(agent.Weights, intent.Action, TicksPerSecond)
                     : AuthoritativeMaxMoveSpeedPerTick;
-                WorldPosition nextPos = ClampMovement(agent.Position, intent.DesiredPosition, movementLimit, bounds);
+                WorldPosition nextPos = settlement != null ? settlement.Get(agent.Id).Pose.Plan :
+                    ClampMovement(agent.Position, intent.DesiredPosition, movementLimit, bounds);
 
                 hasExploreTarget[i] = intent.HasExploreTarget;
                 exploreTargets[i] = intent.ExploreTarget;
@@ -1122,6 +1155,15 @@ namespace Game.Simulation.Core
                     workingOffersScratch[i],
                     lastTradeReasonsScratch[i],
                     workingCooldownsScratch[i]);
+
+                var research = FindResearchResident(agent.Id);
+                if (research != null)
+                {
+                    bool moved = settlement == null ? !nextPos.Equals(agent.Position) : researchMovedScratch[i];
+                    if (settlement == null)
+                        research.MovementAttempted = !intent.DesiredPosition.Equals(agent.Position);
+                    research.Finish(nextAgents[i], intent, moved, CognitiveActivityRecorded);
+                }
             }
 
             if (IsTravelerPresent)
@@ -1170,7 +1212,8 @@ namespace Game.Simulation.Core
                     if (peerIdx >= 0)
                     {
                         var peerOffer = workingOffersScratch[peerIdx];
-                        if (peerOffer.OfferId == intent.RefusedOfferId && !peerOffer.IsExpiredAt(nextTick))
+                        if (peerOffer.OfferId == intent.RefusedOfferId && !peerOffer.IsExpiredAt(nextTick) &&
+                            PeerReachable(agents[i].Id, agents[peerIdx].Id))
                         {
                             lastRefusedOfferId[i] = intent.RefusedOfferId;
                             lastTradeReasonsScratch[i] = TradeOutcomeReason.RefusedInsufficientUtility;
@@ -1214,7 +1257,7 @@ namespace Game.Simulation.Core
                     failReason = TradeOutcomeReason.RefusedDangerInterrupt;
                 else if (tradedThisTickScratch[pIdx] || tradedThisTickScratch[rIdx])
                     failReason = TradeOutcomeReason.RefusedDoubleSpendConflict;
-                else if (claim.DistanceSquared > barterRangeSq)
+                else if (claim.DistanceSquared > barterRangeSq || !PeerReachable(claim.ProposerId, claim.ResponderId))
                     failReason = TradeOutcomeReason.RefusedOutOfRange;
                 else if (workingInventoriesScratch[pIdx].GetQuantity(offer.OfferedKind) < offer.OfferedQuantity ||
                          workingInventoriesScratch[rIdx].GetQuantity(offer.RequestedKind) < offer.RequestedQuantity)
@@ -1316,6 +1359,7 @@ namespace Game.Simulation.Core
 
         private void RecordTrade(TradeRecord record)
         {
+            ObserveResearchTrade(record);
             if (SocialEnabled)
                 ObserveSocialTrade(record);
             if (HumanPlayerId != 0)
@@ -1330,10 +1374,16 @@ namespace Game.Simulation.Core
 
         public void Reset()
         {
+            researchResidents?.Clear();
+            if (ResearchMode == CognitiveResearchMode.Assisted)
+                CancelPendingReasoning();
             InitializeWorldState();
             clock.Reset();
-            if (HumanPlayerId != 0)
+            if (settlementScenario != null)
+                InitializeSettlement();
+            else if (HumanPlayerId != 0)
                 ResetPlayer();
+            CognitiveObservationReset?.Invoke();
         }
 
         private void InitializeWorldState()
